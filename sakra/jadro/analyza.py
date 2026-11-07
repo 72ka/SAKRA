@@ -284,17 +284,17 @@ def oznac_usek_vysledku(v: VysledekStrany, od: float, do: float, druh: str, prog
 
     def kusy_bez(od, do, vyjma, rezerva=True):
         pred, za = (PRED_PROGRAMEM_S, ZA_PROGRAMEM_S) if rezerva else (0.0, 0.0)
-        jine = [RucniUsek(s.zacatek - pred, s.konec + za, "") for s in v.soubory if s is not vyjma]
+        jine = [RucniUsek(s.zacatek_signalu - pred, s.konec + za, "") for s in v.soubory if s is not vyjma]
         return [(a, b) for a, b in _bez(od, do, jine) if b - a >= 0.05]
 
     if program is not None and program in v.soubory:
-        kusy = kusy_bez(min(od, program.zacatek), max(do, program.konec), program, rezerva=False)
+        kusy = kusy_bez(min(od, program.zacatek_signalu), max(do, program.konec), program, rezerva=False)
     else:
         kusy = kusy_bez(od, do, None)
         if not kusy:                   # výběr leží celý na programu (rezervě): označit ten program
             cil = max(v.soubory, key=lambda s: min(do, s.konec) - max(od, s.zacatek), default=None)
             if cil is not None and min(do, cil.konec) > max(od, cil.zacatek):
-                kusy = kusy_bez(cil.zacatek, cil.konec, cil, rezerva=False)
+                kusy = kusy_bez(cil.zacatek_signalu, cil.konec, cil, rezerva=False)
     for a, b in kusy:
         oznac_usek(v.strana, a, b, druh)
 
@@ -360,7 +360,8 @@ def _odecti(a: float, b: float, intervaly) -> list[tuple[float, float]]:
 def _nerozpoznane(useky: list[Usek], soubory: list[Soubor]) -> list[tuple[float, float, bool]]:
     """Úseky signálu, které nepatří žádnému programu. Úsek zasažený programem se ořízne (nikdy nepřesahuje
     do programu ani jeho rezervy); úsek pokrytý programem z víc než 80 % se zahodí (zbytek zaváděcího tónu)."""
-    kryto = [(s.zacatek - PRED_PROGRAMEM_S, s.konec + ZA_PROGRAMEM_S) for s in soubory]
+    # zacatek_signalu: i synchronizační nosná před prvním blokem (Sord M5) patří k programu
+    kryto = [(s.zacatek_signalu - PRED_PROGRAMEM_S, s.konec + ZA_PROGRAMEM_S) for s in soubory]
     kusy: list[tuple[float, float, Usek]] = []
     for u in useky:
         kryte = sum(max(0.0, min(b, u.konec) - max(a, u.zacatek)) for a, b in kryto)
