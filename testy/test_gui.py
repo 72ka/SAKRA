@@ -672,5 +672,105 @@ class Gui(unittest.TestCase):
                 o.close()
 
 
+    @staticmethod
+    def _kazeta_pro_filtr():
+        from sakra.jadro.model import Blok, Kazeta, Soubor, Strana, Zaznam
+        def zaznam(pid, nazev, cas):
+            s = Soubor(pid, nazev, nazev, "data", [Blok(cas, cas + 1, "D", None, b"\xa5", True)], kompletni=True)
+            return Zaznam(cas_od=cas, cas_do=cas + 1, nazev=nazev, platforma=pid, soubor=s)
+        return Kazeta(strany=[
+            Strana(1, zaznamy=[zaznam("sord-m5", "SORD1", 1), zaznam("zx-rom", "ZX1", 3),
+                              Zaznam(cas_od=5, cas_do=6, nazev="NEZNAME1", platforma="?", nerozpoznano=True),
+                              Zaznam(cas_od=7, cas_do=8, nazev="ZVUK", typ="Audio", nerozpoznano=True)]),
+            Strana(2, zaznamy=[zaznam("sord-m5", "SORD2", 1), zaznam("zx-turbo", "ZX2", 3),
+                              Zaznam(cas_od=5, cas_do=6, nazev="RUCNI", platforma="Sord m5", nerozpoznano=True),
+                              Zaznam(cas_od=7, cas_do=8, nazev="NEZNAME2", platforma="?", nerozpoznano=True)])])
+
+    @staticmethod
+    def _filtr_platformy(o, klic):
+        from PySide6.QtCore import Qt
+        return next(o.platformy.topLevelItem(i) for i in range(o.platformy.topLevelItemCount())
+                    if o.platformy.topLevelItem(i).data(0, Qt.ItemDataRole.UserRole) == klic)
+
+    def test_content_filtr_checkboxy_obou_stran_a_bez_ztraty_dat(self):
+        from PySide6.QtCore import QPoint, Qt
+        from PySide6.QtTest import QTest
+        from sakra.gui import ikony
+        from sakra.jadro.model import kazeta_do_json
+        global APP
+        APP = QApplication.instance() or QApplication([])
+        o = HlavniOkno()
+        try:
+            o.resize(1400, 900)
+            o.show()
+            k = self._kazeta_pro_filtr()
+            o._nastav_kazetu(k)
+            pred = kazeta_do_json(k)
+            self.assertEqual(o.model.rowCount(), 8)
+            self.assertEqual(o.platformy.topLevelItemCount(), 4)
+            neznamy = k.strany[0].zaznamy[2]
+            o._vyber_zaznam(neznamy)
+            checkbox = self._filtr_platformy(o, ikony.NEROZPOZNANO)
+            self.assertEqual(checkbox.text(1), "2")
+            APP.processEvents()
+            QTest.mouseClick(o.platformy.viewport(), Qt.MouseButton.LeftButton,
+                             pos=QPoint(8, o.platformy.visualItemRect(checkbox).center().y()))
+            self.assertEqual(checkbox.checkState(0), Qt.CheckState.Unchecked)
+            self.assertEqual(o.model.rowCount(), 6)
+            self.assertIsNone(o._vybrany)
+            self.assertIsNone(o.detail.z)
+            o._vyber_zaznam(neznamy)  # skrytý záznam nevybere ani kliknutí v grafu
+            self.assertIsNone(o._vybrany)
+            for key, pocet in (("Sord m5", 3), ("ZX Spectrum", 1), (ikony.ZADNA, 0)):
+                self._filtr_platformy(o, key).setCheckState(0, Qt.CheckState.Unchecked)
+                self.assertEqual(o.model.rowCount(), pocet)
+            self.assertEqual(o.strom.topLevelItemCount(), 0)
+            self.assertEqual(o.platformy.topLevelItemCount(), 4)  # skryté platformy lze znovu zapnout
+            for key in (ikony.NEROZPOZNANO, "Sord m5", "ZX Spectrum", ikony.ZADNA):
+                self._filtr_platformy(o, key).setCheckState(0, Qt.CheckState.Checked)
+            self.assertEqual(o.model.rowCount(), 8)
+            self.assertEqual(o.strom.topLevelItemCount(), 2)
+            self.assertEqual([o.strom.topLevelItem(i).childCount() for i in range(2)], [4, 4])
+            self.assertEqual(kazeta_do_json(k), pred)  # filtr nemění projekt ani data pro export
+        finally:
+            o.close()
+
+    def test_content_filtr_editace_vyber_a_obnova(self):
+        from PySide6.QtCore import Qt
+        from sakra.gui import ikony
+        from sakra.gui.obsah import SLOUPCE
+        global APP
+        APP = QApplication.instance() or QApplication([])
+        o = HlavniOkno()
+        try:
+            k = self._kazeta_pro_filtr()
+            o._nastav_kazetu(k)
+            self._filtr_platformy(o, "Sord m5").setCheckState(0, Qt.CheckState.Unchecked)
+            self.assertEqual(o.model.rowCount(), 5)  # včetně ručně přiřazeného Sordu
+            # Indexy po filtrování odkazují na správné skutečné záznamy.
+            z = k.strany[1].zaznamy[3]
+            row = o.model.radek_zaznamu(z)
+            o.tabulka.selectRow(row)
+            self.assertIs(o._vybrany[0], z)
+            col = next(i for i, (_, pole) in enumerate(SLOUPCE) if pole == "platforma")
+            o.model.setData(o.model.index(row, col), "Sord m5")
+            self.assertEqual(z.platforma, "Sord m5")
+            self.assertEqual(o.model.rowCount(), 4)
+            self.assertIsNone(o._vybrany)
+            self.assertEqual(self._filtr_platformy(o, "Sord m5").checkState(0), Qt.CheckState.Unchecked)
+            self.assertEqual(self._filtr_platformy(o, ikony.NEROZPOZNANO).text(1), "1")
+            o._nastav_kazetu(k)  # obnovení stejné kazety (např. nová analýza) filtr zachová
+            self.assertEqual(o.model.rowCount(), 4)
+            self.assertEqual(self._filtr_platformy(o, "Sord m5").checkState(0), Qt.CheckState.Unchecked)
+            o._nastav_kazetu(self._kazeta_pro_filtr())  # jiný projekt začíná se všemi platformami
+            self.assertEqual(o.model.rowCount(), 8)
+            self.assertFalse(o.model.skryte_platformy)
+            o.nova()
+            self.assertEqual(o.model.rowCount(), 0)
+            self.assertEqual(o.platformy.topLevelItemCount(), 0)
+        finally:
+            o.close()
+
+
 if __name__ == "__main__":
     unittest.main()

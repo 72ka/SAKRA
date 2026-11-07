@@ -6,6 +6,11 @@ Hodnoty z dat (stavy, typy bloků, poznámky dekodérů) se překládají při z
 from __future__ import annotations
 
 TEXTY: dict[str, str] = {
+    "Nerozpoznáno": "Unrecognized",
+    "Zvuk": "Audio",
+    "Zaškrtnuté platformy se zobrazují v obsahu kazety a pásky. Filtr nemění analýzu ani export.":
+        "Checked platforms appear in the cassette tree and tape contents. Filtering does not change analysis or export.",
+    "{0} · {1} v pořádku": "{0} · {1} OK",
     "Bajty a bity": "Bytes and bits",
     "Po přiblížení: hranice bajtů a datových bitů; START modře, STOP fialově.":
         "Zoom in to see byte and data bit boundaries; START in blue, STOP in purple.",

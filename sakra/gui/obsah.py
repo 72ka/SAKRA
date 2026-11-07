@@ -30,16 +30,26 @@ class ObsahModel(QAbstractTableModel):
     def __init__(self, kazeta: Kazeta, parent=None):
         super().__init__(parent)
         self.kazeta = kazeta
+        self.skryte_platformy: set[str] = set()
         self.radky: list[tuple[int, Zaznam]] = []
         self.obnov()
 
     def nastav(self, kazeta: Kazeta) -> None:
+        if kazeta is not self.kazeta:
+            self.skryte_platformy.clear()
         self.kazeta = kazeta
+        self.obnov()
+
+    def viditelny(self, z: Zaznam) -> bool:
+        return ikony.klic_zaznamu(z) not in self.skryte_platformy
+
+    def nastav_filtr(self, skryte_platformy: set[str]) -> None:
+        self.skryte_platformy = set(skryte_platformy)
         self.obnov()
 
     def obnov(self) -> None:
         self.beginResetModel()
-        self.radky = [(s.cislo, z) for s in self.kazeta.strany for z in s.zaznamy]
+        self.radky = [(s.cislo, z) for s in self.kazeta.strany for z in s.zaznamy if self.viditelny(z)]
         self.endResetModel()
 
     def radek_zaznamu(self, z: Zaznam) -> int:
