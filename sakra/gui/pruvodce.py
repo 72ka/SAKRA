@@ -15,13 +15,14 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget)
 
 from .. import AKRONYM, AUTORSTVI, WEB, __version__
-from ..jadro.analyza import popis_stavu
+from ..jadro.analyza import datum_nahravky, popis_stavu
 from ..jadro.model import DRUHY_ZVUKU, VOLBY_ZVUKU, ZADNA_DATA, Zaznam, cas_text, urci_platformu
 from ..jadro.texty import pocet
 from ..platformy import RUCNI, podle_id
 from ..projekt import cislo_strany, inventarni_cislo
 from .. import nastaveni
 from ..i18n import tr, tr_data
+from ..balicek import TIP_CISTY
 from . import ikony, vzhled
 from .karta import KartaKazety, posuvne
 from .obsah import SLOUPCE, STAVY, VolbyDelegat
@@ -33,7 +34,7 @@ KROKY = [
     (tr("Platforma"), tr("co je na pásce")),
     (tr("Programy"), tr("názvy a obsah")),
     (tr("Kontrola"), tr("chyby a opravy")),
-    (tr("Uložit do archivu"), tr("balíček a protokol")),
+    (tr("Uložit do archivu"), tr("archivní balíček")),
 ]
 NAPOVEDA = [
     (
@@ -54,7 +55,7 @@ NAPOVEDA = [
         ),
         [
             tr("Vzorkování a formát se vyplní z nahrávky."),
-            tr("Fotky kazety se uloží do balíčku a vytisknou v protokolu."),
+            tr("Fotky kazety se uloží do balíčku (složka PHOTOS)."),
         ],
     ),
     (
@@ -66,7 +67,7 @@ NAPOVEDA = [
             tr("Na jedné kazetě může být víc počítačů – to je v pořádku."),
             tr("Když si nejste jistí, úsek si pusťte."),
             tr(
-                "Nerozpoznané úseky se uloží jako přesný záznam pulzů (CSW) – nic se neztratí a dají se dekódovat později."
+                "Nerozpoznané úseky zůstanou v původní nahrávce – nic se neztratí a dají se dekódovat později."
             ),
         ],
     ),
@@ -90,9 +91,9 @@ NAPOVEDA = [
     ),
     (
         tr(
-            "Archivní balíček je jeden soubor 7z (nebo složka) pojmenovaný inventárním číslem: programy ve "
-            "formátech pro emulátory, výřezy WAV, bezztrátová kopie nahrávky, tabulka podle vzoru, protokol "
-            "(HTML a PDF) a kontrolní součty."
+            "Archivní balíček je jeden soubor 7z (nebo složka) pojmenovaný inventárním číslem: tabulka metadat, "
+            "původní nahrávky, pro každou stranu složka SIDE s podsložkou každého programu (formáty pro emulátory, "
+            "Clean WAV) a složka REPORT s daty JSON a kontrolními součty."
         ),
         [
             tr("Hotový balíček se dá kdykoli vytvořit znovu z uloženého projektu."),
@@ -444,6 +445,10 @@ class Pruvodce(QWidget):
         for c in cesty:
             if c not in self.soubory:
                 self.soubory.append(c)
+        # datum digitalizace hned podle souborů (krok Kazeta je před analýzou); ruční datum se nepřepíše
+        d = self.okno.kazeta.digitalizace
+        if d.datum is None or d.datum == getattr(self, "_navrh_data", None):
+            d.datum = self._navrh_data = datum_nahravky(self.soubory)
         self.tab_soubory.setRowCount(len(self.soubory))
         pouzite: set[int] = set()
         for r, c in enumerate(self.soubory):
@@ -482,7 +487,10 @@ class Pruvodce(QWidget):
         return out
 
     def _podpis(self) -> tuple:
-        return tuple(sorted((k, str(v)) for k, v in self._nahravky().items())) + (self.okno.kazeta.platforma,)
+        from ..jadro import ekvalizace as ekv
+        k = self.okno.kazeta
+        return tuple(sorted((c, str(v)) for c, v in self._nahravky().items())) + (
+            k.platforma, ekv.klic(ekv.ucinna(k.ekvalizace, k.platforma)))
 
     # ------------------------------------------------------------ 2 kazeta
     def _s_kazeta(self) -> QWidget:
@@ -651,11 +659,11 @@ class Pruvodce(QWidget):
             )
             lab = QLabel(
                 tr(
-                    "Signál nesedí na žádný známý formát. Vyberte platformu, pokud ji znáte – úsek se uloží "
-                    "jako přesný záznam pulzů (CSW), nic se neztratí."
+                    "Signál nesedí na žádný známý formát. Vyberte platformu, pokud ji znáte – úsek zůstane "
+                    "v původní nahrávce, nic se neztratí."
                 )
                 if z.typ != "Audio"
-                else tr("Bez dat (šum, řeč, hudba – návod, znělka). Do balíčku se uloží jen jako výřez WAV.")
+                else tr("Bez dat (šum, řeč, hudba – návod, znělka). Zůstane jen v původní nahrávce.")
             )
             lab.setWordWrap(True)
             g.addWidget(lab, 1, 1)
@@ -729,6 +737,20 @@ class Pruvodce(QWidget):
         if not sporne:
             self.problemy.addWidget(QLabel(tr("<h3 style='color:#2EA866'>✓ Vše v pořádku – můžete uložit do "
                                               "archivu.</h3>")))
+        nerozp = [(c, z.cas_od, z.cas_do) for c, z in sporne if z.stav == "nerozpoznáno" and c in self.okno.vysledky
+                  and z.cas_od is not None and z.cas_do is not None]
+        if len(nerozp) >= 2:                    # hromadně: typicky šum mezi programy nebo celá strana bez dat
+            radek = QWidget()
+            r = QHBoxLayout(radek)
+            r.setContentsMargins(0, 0, 0, 0)
+            r.addWidget(QLabel(tr("Nerozpoznaných úseků: {0}").format(len(nerozp))))
+            sum_ = QPushButton(tr("Označit všechny nerozpoznané jako šum"))
+            sum_.setToolTip(tr("Úseky dostanou „žádná data – šum“ a analýza je příště vynechá. "
+                               "Jednotlivě to jde vrátit na pracovním stole."))
+            sum_.clicked.connect(lambda _=False, u=nerozp: self.okno._oznac_useky(u, "šum"))
+            r.addWidget(sum_)
+            r.addStretch(1)
+            self.problemy.addWidget(radek)
         for c, z in sporne:
             f = _karta_ramecek({"chyba": "chyba", "nerozpoznáno": "chyba"}.get(z.stav, "pozor"))
             g = QGridLayout(f)
@@ -738,7 +760,7 @@ class Pruvodce(QWidget):
                 + (tr_data(popis_stavu(z.soubor)) if z.soubor else ""),
                 "opraveno": tr("Opraveno: ") + (tr_data(popis_stavu(z.soubor)) if z.soubor else ""),
                 "neověřeno": tr("Formát nemá kontrolní součet – úplnost ověřena jen délkou a strukturou."),
-                "nerozpoznáno": tr("Úsek bez platformy – uloží se jako přesný záznam pulzů (CSW) a výřez WAV."),
+                "nerozpoznáno": tr("Úsek bez platformy – zůstane jen v původní nahrávce."),
             }[z.stav]
             radek = tr("<b style='color:{0}'>{1}</b> &nbsp; <b>{2}</b> <span style='color:gray'>strana {3} "
                        "· {4}–{5}</span>").format(barva, text, html.escape(tr_data(z.nazev)), c, cas_text(z.cas_od),
@@ -779,9 +801,10 @@ class Pruvodce(QWidget):
         ri.addWidget(self.inv_ulozeni)
         ri.addStretch(1)
         lay.addLayout(ri)
-        self.volba_zdroj = QCheckBox(tr("Přiložit bezztrátovou kopii celé nahrávky (FLAC)"))
+        self.volba_zdroj = QCheckBox(tr("Přiložit původní nahrávky stran"))
         self.volba_zdroj.setChecked(True)
-        self.volba_cisty = QCheckBox(tr("WAV programů jako čistý signál (u opravených programů vždy)"))
+        self.volba_cisty = QCheckBox(tr("Clean WAV programů (čistý signál z přečtených dat, mono 22,05 kHz)"))
+        self.volba_cisty.setToolTip(tr(TIP_CISTY))
         self.volba_snimky = QCheckBox(
             tr("Snímky z emulátoru: nahrávací obrazovka a obrazovka po spuštění (ZX Spectrum)")
         )
@@ -857,8 +880,15 @@ class Pruvodce(QWidget):
                                  snimky=self.volba_snimky.isChecked(), sbalit_7z=self.volba_7z.isChecked())
 
     def dalsi_kazeta(self):
-        self.okno.nova()
+        self.okno.nova()                       # okno zavolá i reset()
+
+    def v_popredi(self) -> bool:
+        return self.okno.stack.currentWidget() is self.okno.stranky_rezimu.get("pruvodce")
+
+    def reset(self):
+        """Začít znovu: prázdný seznam nahrávek, krok 1 (Nová kazeta, otevřený projekt, další kazeta)."""
         self.soubory = []
+        self._navrh_data = None
         self._analyzovano = None
         self.tab_soubory.setRowCount(0)
         self.inv.clear()
@@ -866,7 +896,23 @@ class Pruvodce(QWidget):
         for x in (self.otevrit_slozku, self.na_stul, self.znovu):
             x.hide()
         self.navstiveno = 0
+        self.krok = 0
         self.jdi(0)
+
+    def nacti_kazetu(self, nahravky: dict[int, Path]):
+        """Nahrávky otevřeného projektu do průvodce (čísla stran podle projektu)."""
+        self.reset()
+        self.inv.setText(self.okno.kazeta.inventar.cislo)      # číslo z projektu, ne z názvu souboru
+        self.pridej_soubory(list(nahravky.values()))
+        for r, c in enumerate(self.soubory):
+            cislo = next(n for n, x in nahravky.items() if x == c)
+            self.tab_soubory.cellWidget(r, 1).setValue(cislo)
+        self._aktualizuj_tlacitka()
+
+    def oznac_analyzovano(self):
+        """Analýza proběhla mimo průvodce (otevřený projekt) – další krok ji nebude opakovat."""
+        self._analyzovano = self._podpis()
+        self._aktualizuj_tlacitka()
 
     # ------------------------------------------------------------ pomocné
     @staticmethod

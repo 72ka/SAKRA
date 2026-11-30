@@ -118,7 +118,7 @@ class KartaKazety(QWidget):
         self.fotky.setIconSize(QSize(96, 72))
         self.fotky.setResizeMode(QListView.ResizeMode.Adjust)
         self.fotky.setMinimumHeight(100)
-        self.fotky.setToolTip(tr("Uloží se do balíčku (složka nahledy/) a vytisknou v protokolu"))
+        self.fotky.setToolTip(tr("Uloží se do balíčku (složka PHOTOS/)"))
         lf.addWidget(self.fotky)
         tl = QHBoxLayout()
         pridat = QPushButton(tr("Přidat fotky…"))

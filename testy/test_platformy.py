@@ -98,7 +98,21 @@ class IQ(Zaklad):
         hexy = self.zapis(s)[0].read_text().splitlines()
         self.assertEqual(hexy[-1], ":00030001FC")          # konec se startovní adresou 0300h
         obsah = b"".join(bytes.fromhex(r[9:-2]) for r in hexy[:-1])
-        self.assertEqual(obsah, obr + bytes([0xED, 0x2C, 0, 0]) + prg + bytes([0x06, 0x84, 0x03, 0x00]))
+        self.assertEqual(obsah, obr + prg)      # koncová adresa a skok bloku se do paměti nezapisují
+
+    def test_komenium_datovy_soubor(self):
+        # soubor bez zavaděče (text uložený editorem): jméno + data, hlavička 5 B se součty, čeština IQ 151
+        text = b"\x1b3P\xf2\xe9klad \xe3e\xf3tiny: \xfalu\xf4ou\xe3k\xf9 k\xf5\xee, podpro\x11\rgram\r" * 20
+        s = self.jeden(self.analyzuj(g.pulzy_iq151_soubor(b"GR16/1.DIT", text)), "iq151")
+        self.assertEqual((s.stav, s.typ_bloku, s.nazev), ("ok", "Komenium – data", "GR16/1.DIT"))
+        bin_, txt = self.zapis(s)
+        self.assertEqual((bin_.suffix, txt.suffix), (".bin", ".txt"))
+        self.assertEqual(bin_.read_bytes(), text)
+        self.assertEqual(txt.read_text(encoding="utf-8").splitlines()[:2],
+                         ["Příklad češtiny: žluťoučký kůň, podpro-", "gram"])
+        # poškozený bajt dat odhalí jen součet za blokem
+        s = self.jeden(self.analyzuj(g.pulzy_iq151_soubor(b"GR16/1.DIT", text, chyba=50)), "iq151")
+        self.assertEqual(s.stav, "chyba")
 
 
 class SAPI(Zaklad):
@@ -118,12 +132,80 @@ class SAPI(Zaklad):
         self.assertEqual(vystup[1].read_bytes(), text)
 
 
+    def test_sapi1_kazeta_hh09588(self):
+        """Podle kazety HH09588: bloky končí 10 00 (ne 10 10), textový soubor končí kódem 44h, za ním hned
+        další soubor s pokračujícím číslováním bloků, hlavička „jméno  popis“; platforma kazety SAPI-1."""
+        def zaznam(jmeno, popis, text, prvni, posledni):
+            hl = jmeno.ljust(10) + b"  " + popis if popis else jmeno + b" "
+            kusy = [text[i:i + 255] for i in range(0, len(text), 255)]
+            bl = [blok_tesla(0x01, hl, b"TEST.BAS  T", prvni, 0x70, b"\x10\x00")]
+            for i, k in enumerate(kusy):
+                kod = posledni if i == len(kusy) - 1 else (0x00 if i == 0 else 0x41)
+                bl.append(blok_tesla(kod, k + (b"\x1a" if i == len(kusy) - 1 else b""), b"TEST.BAS  T",
+                                     prvni + 1 + i, 0x70, b"\x10\x00"))
+            return bl
+        t1 = b"10 PRINT 'TEST ZPS-2'\r\n" * 30
+        t2 = b"\tMVI  A,1\r\n" * 40
+        bloky = zaznam(b"TEST.BAS", b"TEST ZPS 2", t1, 1, 0x44)
+        bloky += zaznam(b"HANDLER.ASM", b"", t2, len(bloky) + 1, 0x04)
+        uloz_wav(self.tmp / "t.wav", signal_z_pulzu(pulzy_tesla(bloky), 44100), 44100)
+        for platforma in ("", "SAPI-1"):
+            with self.subTest(platforma=platforma):
+                v = analyzuj_stranu(self.tmp / "t.wav", 1, platforma=platforma)
+                self.assertEqual([(s.platforma, s.nazev, s.stav) for s in v.soubory],
+                                 [("sapi1-mikos", "TEST.BAS", "ok"), ("sapi1-mikos", "HANDLER.ASM", "ok")])
+                self.assertEqual(v.soubory[0].info["poznamka"], "TEST ZPS 2")
+                self.assertEqual(v.soubory[0]._data, t1)
+                self.assertEqual(v.soubory[1]._data, t2)
+
+    def test_tesla_plovouci_stred(self):
+        """Nesymetrický signál (pomalá složka „plave“, jako u kazety DEMO SAPI-1): první čtení s hysterezí
+        sklouzne z rámců, úsek se přečte znovu s odečteným plovoucím středem."""
+        from testy.signal import soubor_tesla
+        data = nahodna(1500, 3)
+        x = signal_z_pulzu(pulzy_tesla(soubor_tesla(b"PLAVE", data)), 44100)
+        t = np.arange(len(x)) / 44100
+        y = (x + 0.7 * np.abs(x).max() * np.sin(2 * np.pi * 60 * t)).astype(np.float32)
+        uloz_wav(self.tmp / "t.wav", y / np.abs(y).max() * 0.9, 44100)
+        s = self.jeden(analyzuj_stranu(self.tmp / "t.wav", 1), "ondra-tesla")
+        self.assertEqual((s.nazev, s.stav), ("PLAVE", "opraveno"))
+        self.assertTrue(all(b.ok for b in s.bloky))
+        self.assertIn("opakované čtení (plovoucí střed)", {b.oprava for b in s.bloky})
+        self.assertEqual(s._data[:len(data)], data)
+
+    def test_dekodery_pro_pocitac(self):
+        """Počítač, jehož modul sám nedekóduje, dostane i modul, který jeho záznam čte."""
+        from sakra.platformy import dekodery
+        for pocitac, modul in (("SAPI-1", "ondra-tesla"), ("BBC Micro / Acorn Electron", "msx"),
+                               ("Amstrad CPC", "zx-turbo")):
+            self.assertIn(modul, [p.id for p in dekodery(pocitac)], pocitac)
+
+
 class ZX81(Zaklad):
     def test_rom(self):
         data = g.zx81_p(600)
         s = self.jeden(self.analyzuj(g.pulzy_zx81(b"\x38\x2a\x37", data)), "zx81")
         self.assertEqual((s.nazev, s.stav), ("SER", "neověřeno"))
         self.assertEqual(self.zapis(s)[0].read_bytes(), data)
+
+    def test_rom_obalka(self):
+        """Kazeta muncher1: pulzy jen jako zvlnění na pomalé vlně, hrby v mezerách -> čtení přes obálku dávek."""
+        data = g.zx81_p_basic()
+        for vypadek in (None, (8 * 300 + 3, 3)):
+            with self.subTest(vypadek=vypadek):
+                uloz_wav(self.tmp / "t.wav", g.signal_zx81_obalka(b"\x32\x3a\x33", data, vypadek=vypadek), 48000)
+                s = self.jeden(analyzuj_stranu(self.tmp / "t.wav", 1), "zx81")
+                self.assertEqual((s.nazev_bloku, s.info.get("cteni")), ("MUN", "obálka dávek"))
+                b = s.bloky[0]
+                vystup = self.zapis(s)[0].read_bytes()
+                self.assertEqual(len(vystup), len(data))
+                if vypadek is None:
+                    self.assertEqual((s.stav, vystup), ("neověřeno", data))
+                else:
+                    self.assertEqual(s.stav, "opraveno")
+                    self.assertEqual(b.chybne_bajty, [300 - 3])      # bajt dat (jméno má 3 bajty)
+                    spatne = [i for i in range(len(data)) if vystup[i] != data[i]]
+                    self.assertLessEqual(set(spatne), set(b.chybne_bajty))
 
     def test_fastsaver(self):
         data = g.zx81_p(900, seed=8)
@@ -200,6 +282,11 @@ class PWM(Zaklad):
         self.assertEqual((s.nazev, s.stav, s.info["adresa"]), ("TURBOHRA", "ok", 40000))
         vystup = self.zapis(s)
         self.assertEqual(tzx.nacti_tzx(vystup[0]), [hl, dat])
+
+    def test_ton_s_nulami_neni_blok(self):
+        # rozjezd pásky v úvodním tónu (HH09588) se čte jako úvod + samé nuly: XOR 0, ale není to blok
+        v = self.analyzuj(g.pulzy_pwm([bytes(120)], 420, 2000, [150, 160], 140, 280))
+        self.assertEqual([s.platforma for s in v.soubory], [])
 
     def test_turbo2000(self):
         data = nahodna(1500)

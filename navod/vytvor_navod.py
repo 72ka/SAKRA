@@ -110,7 +110,7 @@ kapitola("Co je SAKRA", f"""
 <p>Švýcarský nožík pro archeology retro her: <b>SAKRA</b> převádí nahrávky audiokazet s programy pro staré počítače do archivní podoby. Z nahrávky strany
 kazety najde jednotlivé programy, pozná, pro jaký počítač jsou, přečte je, zkontroluje kontrolní součty a uloží
 je ve formátech, které se dají otevřít v emulátorech. K tomu vyplní tabulku metadat v podobě, jakou používá
-Herní archiv, a vytvoří protokol digitalizace.</p>
+Herní archiv a vše uloží do archivního balíčku.</p>
 <p>Program vytvořil <b>{AUTOR}</b>, alias <b>{PREZDIVKA}</b>, v roce {ROK} pro potřeby
 <b>Herního archivu</b> (<a href='https://{WEB}'>{WEB}</a>).</p>
 <h2>Co SAKRA umí</h2>
@@ -121,8 +121,8 @@ v kapitole „Podporované počítače“);</li>
 <li>poškozený blok zkusí přečíst znovu jinak a opraví ho z další kopie téhož programu na kazetě;
 když to nejde, umožní opravu ručně přímo na průběhu signálu;</li>
 <li>vyplní tabulku metadat (Excel), kterou lze načíst i uložit a doplnit ručně;</li>
-<li>vytvoří archivní balíček: programy pro emulátory, výřezy WAV, kopii nahrávky, fotky kazety,
-protokol v HTML a PDF a kontrolní součty souborů;</li>
+<li>vytvoří archivní balíček: tabulku metadat, původní nahrávky, programy pro emulátory a na přání jejich
+čistý signál (Clean WAV; každý program ve vlastní složce), fotky kazety, data v JSON a kontrolní součty souborů;</li>
 <li>u ZX Spectra spustí program ve vestavěném emulátoru a uloží nahrávací obrazovku i obrazovku po spuštění;</li>
 <li>zpracuje i celé dávky kazet najednou a k ruční kontrole nechá jen ty sporné.</li>
 </ul>
@@ -212,7 +212,20 @@ obvykle zlepšují současně.</p>
     + obr("ladeni_mono", "Jedna stopa prázdná (mono magnetofon): posun kanálů nejde změřit, ladí se jen "
                          "podle histogramu.", 520) + tip(
     "Na Linuxu potřebuje nahrávání knihovnu <b>libportaudio2</b>, nebo programy <b>parecord</b> "
-    "(pulseaudio-utils) či <b>arecord</b> (alsa-utils). Ve Windows a macOS stačí zvuková karta."))
+    "(pulseaudio-utils) či <b>arecord</b> (alsa-utils). Ve Windows a macOS stačí zvuková karta.")
+    + """<h2>Dálkové ovládání magnetofonu</h2>
+<p>Magnetofon s konektorem dálkového ovládání (např. <b>TASCAM 122 MKIII</b>) může SAKRA ovládat přes malý
+převodník <b>SAKRA-MGF</b> (Raspberry Pi Pico s optočleny – schéma, součástky a firmware jsou ve složce
+<b>hardware/magnetofon</b> zdrojů SAKRA). Převodník je od magnetofonu galvanicky oddělený (žádný brum ze
+zemní smyčky) a <b>nahrávat na kazetu neumí</b> – archivní kazetu nejde omylem přemazat.</p>
+<p>V dialogu Nahrát z magnetofonu zaškrtněte <b>Dálkové ovládání magnetofonu</b>, vyberte port převodníku
+(na Windows COMx, na Linuxu /dev/ttyACM0) a <b>Připojit</b>. Tlačítka ovládají mechaniku (na začátek, převíjení,
+přehrávání, pauza, stop), vedle je stav mechaniky a pulzy cívky. Se zaškrtnutým <b>Celá strana
+automaticky</b> tlačítko <b>Nahrávat</b> převine pásku na začátek, spustí nahrávání a přehrávání a na konci pásky
+(mechanika zastaví nebo cívka stojí) obojí ukončí – stačí pak otočit kazetu a nahrát další stranu. Vedle
+nahrávky se uloží soubor .mgf.json s kalibrací polohy na pásce podle pulzů cívky. Na zkoušku ovládání bez
+hardwaru je v seznamu portů <b>Simulátor</b>.</p>
+""" + obr("magnetofon", "Dálkové ovládání magnetofonu v dialogu Nahrát z magnetofonu.", 480))
 
 kapitola("Okno aplikace", """
 <p>V horní části okna je nabídka a přepínač režimů:</p>
@@ -240,8 +253,8 @@ strana (lze ji změnit), délka a formát. Inventární číslo se vyplní z ná
 <p><b>Pro jaký počítač je kazeta?</b> Pod tabulkou vyberte dlaždici počítače, víte-li to, nebo nechte
 <b>Automaticky</b>. Ruční volba zpracuje kazetu rychleji – zkusí se jen dekodéry zvoleného počítače (všechny jeho
 varianty, např. u ZX Spectra standardní záznam i turbo). Automaticky se hodí, když na kazetě může být víc počítačů
-nebo když platformu neznáte. Úsek, který zvolený počítač nepřečte, se uloží jako nerozpoznaný (CSW) – nic se
-neztratí a lze ho zpracovat znovu s jinou volbou.</p>
+nebo když platformu neznáte. Úsek, který zvolený počítač nepřečte, zůstane nerozpoznaný v původní nahrávce –
+nic se neztratí a lze ho zpracovat znovu s jinou volbou.</p>
 <h2>2. Kazeta</h2>
 <p>Údaje o digitalizaci a kazetě pro hlavičku tabulky metadat: magnetofon, zvuková karta, DI-box, autor
 digitalizace, výrobce a materiál kazety a další. <b>Profil pracoviště</b> si údaje o vybavení zapamatuje
@@ -255,8 +268,8 @@ Kamera potřebuje doplněk OpenCV (spouštěcí skripty ho instalují samy, jina
 <p>Při přechodu na tento krok proběhne analýza nahrávek. SAKRA ukáže, které počítače na pásce našla
 a kolik programů přečetla. Úseky, které nepoznala, si můžete pustit (<b>▶ Poslechnout</b>, nejvýš
 20 sekund; tlačítko se během poslechu změní na <b>■ Zastavit</b>) a platformu určit ručně, pokud ji znáte.
-Když na pásce žádný program není (šum, řeč, hudba), zvolte <b>žádná data (šum, řeč, hudba…)</b> – úsek se pak
-uloží jen jako výřez WAV a nebude se hlásit jako problém.</p>
+Když na pásce žádný program není (šum, řeč, hudba), zvolte <b>žádná data (šum, řeč, hudba…)</b> – úsek pak
+zůstane jen v původní nahrávce a nebude se hlásit jako problém.</p>
 <h2>4. Programy</h2>
 <p>Seznam programů jako tabulka metadat. Doplňte nebo opravte název a vyberte, co program obsahuje
 (Hra, Program, Data…). Sloupce s rozbalovacím seznamem nabízejí hodnoty podle vzoru Herního archivu.
@@ -338,7 +351,7 @@ kliknutí blok vybere a přiblíží na průběhu strany – odtud se dá rovnou
            ("kliknutí", "výběr programu v daném místě"),
            ("dvojklik / Celá strana", "zobrazení celé strany"),
            ("Shift + tažení", "výběr úseku"),
-           ("pravé tlačítko", "označit výběr jako šum, hudbu nebo řeč; zrušit označení"),
+           ("pravé tlačítko", "označit výběr jako šum, hudbu, řeč nebo tón; zrušit označení"),
            ("mezerník / ▶ Přehrát", "přehrání vybraného úseku"),
            ("■", "zastavení přehrávání")], sirky=(170, 496)) + """
 <p>Při velkém přiblížení jsou vidět jednotlivé vzorky a přechody signálu přes nulu; poškozené bloky jsou
@@ -349,19 +362,34 @@ označené červeně.</p>
 = výpadek (pod 25 %, navíc podbarvený). Najetí myší na čárku ukáže úroveň a délku. Čárky pomáhají najít
 místo pro ruční úpravu; ne každé slabé místo musí způsobit chybu.</p>
 <h2>Šum, hudba a řeč</h2>
-<p>Úsek, který není program (šum, hudba, mluvené slovo, znělka), lze označit ručně: vyberte ho na časové ose
+<p>Úsek, který není program (šum, hudba, mluvené slovo, znělka, zkušební nebo vyrovnávací tón), lze označit ručně: vyberte ho na časové ose
 <b>Shift + tažením</b> (nebo klikněte na program či úsek) a pravým tlačítkem zvolte <b>Označit jako: šum /
-hudba / řeč</b>. Totéž nabízí pravé tlačítko na záznamu v <b>Obsahu kazety</b>. Úsek dostane vlastní řádek
-(do balíčku jako výřez WAV) a analýza ho vynechá i při dalším zpracování. Rozpoznané programy se z výběru
+hudba / řeč / tón / zaváděcí tón</b>. Zaváděcí tón se hodí i pro krátký „program“ s chybami, který je ve
+skutečnosti jen samotný zaváděcí tón. Totéž nabízí pravé tlačítko na záznamu v <b>Obsahu kazety</b> i v tabulce
+<b>Obsah pásky</b>; s klávesou Ctrl nebo Shift lze vybrat víc záznamů a označit je najednou. Pravé tlačítko
+na řádku <b>Strana</b> v Obsahu kazety označí <b>celou stranu</b> (programy zůstanou) – hodí se pro stranu
+s hudbou nebo bez dat. V Průvodci (krok Kontrola) je tlačítko <b>Označit všechny nerozpoznané jako šum</b>.
+Úsek dostane vlastní řádek (v balíčku zůstává jen v původní nahrávce) a analýza ho vynechá i při dalším
+zpracování. Rozpoznané programy se z výběru
 odečtou, takže se přeznačí jen dosud nerozpoznaná část. Pravé tlačítko nad označeným úsekem nabídne
 <b>Zrušit označení</b>.</p>
+<p><b>Smazat úsek</b> (v nabídce nebo klávesou <b>Delete</b> ve stromu či tabulce) odstraní drobný kus šumu
+nebo jiný bezvýznamný úsek z obsahu: nemá řádek, analýza ho vynechá a na časové ose zůstane šrafovaný
+s nápisem „smazáno“ – pravým tlačítkem nad ním jde smazání zrušit.</p>
 """ + obr("osa_vzorky", "Silně přiblížená časová osa: jednotlivé vzorky a přechody přes nulu.") + """
 <h2>Tabulka Obsah pásky</h2>
 <p>Sloupce odpovídají vzoru Herního archivu. <b>Žlutě podbarvené</b> buňky vyplnila SAKRA, ostatní doplní
 člověk. Sloupce s rozbalovacím seznamem nabízejí hodnoty podle komentářů vzoru; ve sloupci Platforma lze
 nerozpoznanému úseku určit počítač ručně, nebo zvolit <b>žádná data</b> (případně upřesnit
-<b>žádná data – šum / hudba / řeč</b>). Ručně vyplněné údaje
+<b>žádná data – šum / hudba / řeč / tón</b>). Ručně vyplněné údaje
 (i určení nerozpoznaných úseků) se při nové analýze zachovají.</p>
+<p>Navíc proti vzoru je sloupec <b>Otáčky</b>: kde na původní kazetě záznam začíná, v otáčkách navíjecí cívky od
+začátku pásky – jako „počítadlo“ v katalozích osmibitových programů, ale nezávisle na převodu počítadla
+konkrétního magnetofonu (konec strany C-60 je kolem 770 otáček). U nahrávky pořízené s dálkovým ovládáním
+magnetofonu jsou otáčky <b>změřené</b> podle pulzů cívky; jinak jsou <b>odhadnuté</b> z času (značka ≈, předpokládá,
+že nahrávka začíná na začátku pásky, tloušťka pásku podle délky strany C-60 / C-90 / C-120). Bublina ukazuje
+začátek i konec záznamu a zdroj údaje. Otáčky jsou v JSON datech balíčku (REPORT); do Excelu podle
+vzoru se nepíšou (vzor ten sloupec nemá).</p>
 """ + obr("karta", "Záložka Kazeta: údaje o digitalizaci, inventář, popis kazety a fotky.", 560) + """
 <h2>Detail programu</h2>
 <p>Údaje z hlaviček (název, typ, délka, adresa, autostart…), části programu, stav a provedené opravy,
@@ -371,7 +399,7 @@ a spočtený z přečtených dat (zeleně shoda, červeně rozdíl), u formátů
 """)
 
 kapitola("Stavy programů", """
-<p>Každý program a úsek má stav, který se ukazuje barevně ve všech režimech i v protokolu:</p>
+<p>Každý program a úsek má stav, který se ukazuje barevně ve všech režimech:</p>
 """ + tab([("<font color='#2EA866'>✓ v pořádku</font>", "Všechny bloky jsou přečtené a kontrolní součty sedí."),
            ("<font color='#D08A10'>✓ opraveno</font>", "Program je v pořádku, ale některý blok bylo potřeba opravit: "
             "opakovaným čtením signálu, z jiné kopie na kazetě nebo ruční úpravou. Co se stalo, je v poznámce."),
@@ -380,9 +408,9 @@ kapitola("Stavy programů", """
            ("<font color='#E04848'>✗ chyba</font>", "Některý blok se nepodařilo přečíst, nebo program není celý "
             "(například nahrávka končí uprostřed dat)."),
            ("<font color='#8A93A3'>? nerozpoznáno</font>", "Úsek signálu, který SAKRA nepřiřadila žádnému počítači. "
-            "Uloží se jako přesný záznam pulzů (CSW) a výřez WAV, takže se nic neztratí."),
+            "Zvlášť se neukládá – zůstává v původní nahrávce, takže se nic neztratí."),
            ("<font color='#8A93A3'>♪ žádná data</font>", "Šum, řeč nebo hudba – SAKRA to poznala sama (zvukový "
-            "záznam), nebo jste úsek tak označili ve sloupci Platforma. Uloží se jen jako výřez WAV.")],
+            "záznam), nebo jste úsek tak označili ve sloupci Platforma. Zůstává jen v původní nahrávce.")],
           sirky=(130, 536)) + tip(
     "Poškozený program často opraví <b>druhá kopie</b> na kazetě – proto nahrávejte obě strany. "
     "Když kopie není, zkuste ruční úpravu (další kapitola)."))
@@ -400,13 +428,15 @@ a ukáže, zda už sedí kontrolní součet.</p>
 nejbližší přechod (zákmit).</li>
 <li>Po každém kliknutí lišta úprav ukáže, zda kontrolní součet bloku sedí. Jakmile sedí, je program
 <b>✓ opraveno</b> (ruční úprava signálu, +N/−M přechodů).</li>
-<li><b>Hotovo</b> úpravy ukončí. <b>Vrátit úpravy</b> vrátí blok do původního stavu; neúspěšná úprava
-se při ukončení vrátí sama.</li>
+<li><b>Hotovo</b> úpravu ukončí a uloží – i když součet ještě nesedí. Úprava se uloží do projektu
+a po jeho otevření se v ní dá pokračovat. <b>Vrátit úpravy</b> vrátí blok do stavu před úpravou.</li>
+<li>Rozdělanou úpravu je před otevřením jiné kazety, projektu nebo nahrávek, novou analýzou, přepnutím
+strany a zavřením okna potřeba <b>uložit</b>, nebo <b>zahodit</b>; <b>Zrušit</b> v dotazu znamená zůstat v úpravě.</li>
 </ol>
 """ + obr("uprava_pred", "Ruční úprava: přiblížené místo chyby, oranžově přechody přes nulu.")
     + obr("uprava_po", "Po přidání chybějícího přechodu: „Kontrolní součet bloku sedí“.") + tip(
-    "Ruční úpravou se mění jen data v projektu, nahrávka zůstává beze změny. U opraveného programu se do "
-    "balíčku uloží čistý signál a výřez původní nahrávky vedle něj jako „(původní)“."))
+    "Ruční úpravou se mění jen data v projektu, nahrávka zůstává beze změny. Formáty pro emulátor i Clean WAV "
+    "v balíčku už obsahují opravená data."))
 
 kapitola("Náhledy a emulátor ZX Spectra", obr("detail", "Detail programu ZX Spectrum s náhledem.", 420) + """
 <p>U programů pro ZX Spectrum ukazuje detail výpis programu v BASICu, obrazovky SCREEN$ a začátek strojového
@@ -429,27 +459,36 @@ Vytvoří se v Průvodci (krok 6), na Pracovním stole přes <b>Soubor → Archi
 nebo automaticky v Dávkách.</p>
 <h2>Volby</h2>
 """ + tab([("Složka archivu", "Kam se balíček vytvoří (uvnitř vznikne složka s inventárním číslem)."),
-           ("Přiložit bezztrátovou kopii celé nahrávky (FLAC)", "Do podsložky zdroj se uloží celá nahrávka. "
-            "Nahrávky ve 32 bitech float se kopírují jako původní WAV."),
-           ("WAV programů jako čistý signál", "Výřez WAV každého programu se vytvoří znovu z přečtených dat "
-            "jako čistý signál. U opravených programů se to dělá vždy."),
+           ("Přiložit původní nahrávky stran", "Do balíčku se zkopírují původní soubory nahrávek "
+            "beze změny, se stejným jménem."),
+           ("Clean WAV programů", "Ke každému programu se přidá WAV s čistým signálem poskládaným z přečtených "
+            "dat se jmenovitým časováním (mono, 22,05 kHz; u platforem s velmi krátkými pulzy 44,1 kHz). "
+            "U platforem bez formátu pro emulátor (POTAS, ŠMS VÚVT, datové soubory IQ 151) se přidá vždy."),
            ("Snímky z emulátoru", "U ZX Spectra uloží nahrávací obrazovku a obrazovku po spuštění.")],
           sirky=(230, 436)) + """
 <h2>Obsah balíčku</h2>
 """ + kod("HH08518/\n"
-          "  HH08518.xlsx               tabulka metadat podle vzoru Herního archivu\n"
-          "  HH08518.json               všechna data v strojově čitelné podobě\n"
-          "  protokol.html, protokol.pdf\n"
-          "  SHA1SUMS                   kontrolní součty všech souborů\n"
-          "  1-01 KORAB.csw             program ve formátu pro emulátor (strana-pořadí název)\n"
-          "  1-01 KORAB.wav             výřez nahrávky s programem\n"
-          "  1-01 KORAB.bin             data programu\n"
-          "  2-03 HRA (nahrávací obrazovka).png, 2-03 HRA (po spuštění).png\n"
-          "  nerozpoznane/              nerozpoznané úseky (CSW + WAV)\n"
-          "  nahledy/                   fotky kazety a obalu\n"
-          "  zdroj/HH08518-1.flac       kopie nahrávky strany") + """
-<p><b>Protokol</b> shrnuje údaje o kazetě a digitalizaci, fotky a obsah každé strany se stavem programů
-a poznámkami; PDF je připravené k tisku.</p>
+          "  metadata_HH08518.xlsx      tabulka metadat podle vzoru Herního archivu\n"
+          "  HH08518 (1).wav            původní nahrávky stran (beze změny)\n"
+          "  HH08518 (2).wav\n"
+          "  REPORT/\n"
+          "    report_HH08518.json      všechna data ve strojově čitelné podobě\n"
+          "    SHA1SUMS                 kontrolní součty všech souborů (cesty od kořene balíčku)\n"
+          "  SIDE_1/                    programy strany 1, každý ve vlastní složce\n"
+          "    KORAB/\n"
+          "      KORAB.csw              program ve formátu pro emulátor\n"
+          "      KORAB.bin              data programu\n"
+          "      KORAB.wav              čistý signál programu (volba Clean WAV)\n"
+          "  SIDE_2/\n"
+          "    HRA/\n"
+          "      HRA.tzx, HRA.tap\n"
+          "      HRA_loading.png        nahrávací obrazovka (ZX Spectrum)\n"
+          "      HRA.png                obrazovka po spuštění (ZX Spectrum)\n"
+          "  PHOTOS/                    fotky kazety a obalu") + """
+<p>Názvy složek a souborů v balíčku jsou anglicky. Má-li strana dva programy stejného jména, druhý dostane
+složku s příponou <b>_2</b>. Výřezy původní nahrávky se do složek programů nedávají – celá nahrávka strany
+je v kořeni balíčku. Nerozpoznané úseky a úseky bez dat se zvlášť neukládají – jsou v původní nahrávce.
+Nefunkční programy (Funkční (Edit) = Ne) vlastní složku nemají.</p>
 """)
 
 kapitola("Dávkové zpracování", obr("davky", "Dávky: fronta kazet, filtry podle stavu, vpravo detail a pravidla.")
@@ -473,6 +512,12 @@ hotovo.</p>
 <p>Vybraná kazeta ukáže vpravo souhrn. <b>Otevřít na pracovním stole</b> (nebo dvojklik) ji otevře
 k opravám; <b>Schválit</b> ji označí jako hotovou a <b>Exportovat schválené</b> pak vytvoří balíčky
 všech schválených kazet. <b>Zpracovat znovu</b> kazetu znovu analyzuje.</p>
+<h2>Více kazet najednou, uložení dávky</h2>
+<p>V seznamu jde vybrat víc kazet (Ctrl, Shift). <b>Schválit</b>, <b>Zpracovat znovu</b>,
+<b>Exportovat vybrané</b> a <b>Odebrat z dávky</b> (také klávesa Delete) se pak provedou na všech
+vybraných; stejné akce nabízí i nabídka pravým tlačítkem. <b>Restartovat dávku</b> vrátí všechny kazety
+do fronty. <b>Uložit dávku…</b> uloží seznam kazet se stavy, výsledky a pravidly dávky do souboru
+<b>.sakra-davka</b>, <b>Načíst dávku…</b> ho zase otevře (rozpracovaná kazeta se zařadí znovu do fronty).</p>
 """)
 
 kapitola("Metadata a Excel", """
@@ -495,7 +540,7 @@ kapitola("Nastavení", "<p>Soubor → Nastavení… (Ctrl+,) má čtyři zálož
      ("Vlastní záhlaví okna", "Jen v moderním stylu: tři barevné tečky místo rámu systému. Velikost okna se pak "
                               "mění úchytem vpravo dole, dvojklik na záhlaví okno zvětší nebo vrátí."),
      ("Jazyk / Language", "Čeština nebo angličtina (English). Výchozí je podle jazyka systému. Výstupy pro archiv "
-                          "(Excel podle vzoru, protokol, názvy souborů) zůstávají česky.")],
+                          "(Excel podle vzoru) zůstávají česky, názvy v balíčku jsou anglicky.")],
     sirky=(150, 516)) + "<p>Barvy a styl se změní hned, jazyk po restartu aplikace (SAKRA ho nabídne).</p>"
     """<h2>Profily pracoviště</h2>
 <p>Uložené sestavy magnetofonu, převodníku, DI-boxu a autora digitalizace (na kartě kazety je uloží
@@ -527,7 +572,8 @@ kapitola("Klávesové zkratky", tab(
     [("Ctrl+N", "Nová kazeta"), ("Ctrl+O", "Otevřít nahrávku"), ("Ctrl+R", "Nahrát z magnetofonu"),
      ("Ctrl+Shift+O", "Otevřít projekt"),
      ("Ctrl+S", "Uložit projekt"), ("Ctrl+E", "Archivní balíček"), ("Ctrl+,", "Nastavení"),
-     ("mezerník", "Přehrát vybraný úsek (na časové ose)"), ("F1", "Tento návod"), ("Ctrl+Q", "Konec")],
+     ("mezerník", "Přehrát vybraný úsek (na časové ose)"),
+     ("Delete", "Smazat vybrané úseky (Obsah kazety, Obsah pásky)"), ("F1", "Tento návod"), ("Ctrl+Q", "Konec")],
     sirky=(150, 516)))
 
 kapitola("Příkazová řádka", """
@@ -551,7 +597,7 @@ kapitola("Podporované počítače", tab(
      ("BBC Micro / Acorn Electron", "UEF + BIN"), ("Atari 8bit (600 Bd)", "CAS + XEX/BAS/BIN"),
      ("Atari 8bit Turbo 2000", "CAS + BIN"), ("Amstrad CPC", "CDT + BIN"), ("Sharp MZ-700/800", "MZF"),
      ("Oric", "TAP"), ("ŠMS VÚVT Žilina", "BIN (Kansas City 300 Bd; kopie na pásce se porovnají)"),
-     ("POTAS (ČSLA, VAAZ Brno)", "BIN + TXT (texty EDIS a BASIC v češtině; kopie většinovým hlasováním)"), ("nerozpoznaný úsek", "CSW (přesné pulzy) + WAV")],
+     ("POTAS (ČSLA, VAAZ Brno)", "BIN + TXT (texty EDIS a BASIC v češtině; kopie většinovým hlasováním)"), ("nerozpoznaný úsek", "neukládá se zvlášť (je v původní nahrávce)")],
     ("Počítač / způsob záznamu", "Formáty v balíčku"), (270, 396)) + """
 <p>U ZX Spectra tvoří zavaděč v BASICu a všechny bloky za ním (obrazovka, kód, bloky bez hlavičky, turbo)
 jeden program – jeden řádek tabulky a jeden soubor TZX. Nový program začíná hlavičkou typu Program nebo

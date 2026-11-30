@@ -95,6 +95,7 @@ class Commodore64(Platforma):
     id = "c64-rom"
     pocitac = "Commodore 64"
     varianta = ""
+    pasmo = (300, 10000)       # doporučená ekvalizace (ořez pod, nad v Hz): periody 390–698 µs: 1,4–2,6 kHz
     barva = "#6C5EB5"
     pripona = "tap"
     poradi = 40
@@ -156,6 +157,21 @@ class Commodore64(Platforma):
         data = dat.data if dat else b""
         s.info.update({"delka_dat": len(data), "bloku": len(s.bloky), "texty": texty(data)})
         s._data = data  # type: ignore[attr-defined]
+
+    def cisty_signal(self, s: Soubor):
+        """Jako TAP v1: hlavička i data v obou kopiích se jmenovitými periodami, za blokem 0,5 s ticha."""
+        from ..jadro.cisty import Signal, uvod
+        sig = Signal()
+        for typ in ("hlavička", "data"):
+            kopie = [x for x in s.bloky if x.typ == typ]
+            b = next((x for x in kopie if x.ok), kopie[0] if kopie else None)
+            if b is None:
+                continue
+            for k in (1, 2):
+                pul = [v * 4e6 / HODINY for v in _pulzy_bloku(b.data, k, typ == "hlavička")]
+                sig.pulzy([x for v in pul for x in (v, v)])
+            sig.ticho(500_000)
+        return uvod(sig)
 
     def zapis(self, s: Soubor, cil: Path) -> list[Path]:
         out = [pripona(cil, ".tap")]

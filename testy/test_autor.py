@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from sakra import AKRONYM, LOGO, NAVOD, PODPIS
-from sakra.balicek import exportuj, protokol
+from sakra.balicek import exportuj
 from sakra.jadro.analyza import analyzuj_stranu
 from sakra.jadro.model import Kazeta
 from sakra.projekt import vloz_vysledky
@@ -49,9 +49,8 @@ class Autor(unittest.TestCase):
         k.inventar.cislo = "HH00003"
         v = {1: analyzuj_stranu(tmp / "HH00003 (1).wav", 1)}
         vloz_vysledky(k, v)
-        self.assertIn(PODPIS, protokol(k, []))
-        d = exportuj(k, tmp / "archiv", v, kopirovat_zdroj=False, pdf=False)
-        meta = json.loads((d / "HH00003.json").read_text(encoding="utf-8"))
+        d = exportuj(k, tmp / "archiv", v, kopirovat_zdroj=False)
+        meta = json.loads((d / "REPORT" / "report_HH00003.json").read_text(encoding="utf-8"))
         self.assertEqual(meta["sakra"]["web"], "www.herniarchiv.cz")
         self.assertIn("72ka", meta["sakra"]["autor"])
 

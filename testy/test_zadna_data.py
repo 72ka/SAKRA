@@ -43,10 +43,11 @@ class ZadnaData(unittest.TestCase):
         vloz_vysledky(k, analyzuj_strany({1: tmp / "HH00090 (1).wav"}))
         z = next(z for z in k.strany[0].zaznamy if z.nerozpoznano and abs(z.cas_od - nezn[0].cas_od) < 1)
         self.assertEqual((z.typ, z.nazev, z.poznamky, z.stav), ("Audio", "(žádná data)", "znělka", "žádná data"))
-        d = exportuj(k, tmp / "archiv", v, kopirovat_zdroj=False, pdf=False, snimky=False)
-        jmena = [p.name for p in d.rglob("*")]
-        self.assertTrue(any("(zvuk)" in j and j.endswith(".wav") for j in jmena), jmena)
-        self.assertFalse(any("(zvuk)" in j and j.endswith(".csw") for j in jmena), jmena)
+        d = exportuj(k, tmp / "archiv", v, kopirovat_zdroj=False, snimky=False)
+        jmena = sorted(p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file())
+        # nerozpoznané úseky ani zvuk se zvlášť neukládají – jen rozpoznaný program (bez výřezu nahrávky)
+        self.assertEqual([j for j in jmena if j.startswith("SIDE_")],
+                         ["SIDE_1/PRG/PRG.bin", "SIDE_1/PRG/PRG.csw"])
 
 
 if __name__ == "__main__":

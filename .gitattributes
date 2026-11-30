@@ -1,2 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+
+# dávkové soubory Windows potřebují CRLF
+*.bat text eol=crlf
+*.iss text eol=crlf

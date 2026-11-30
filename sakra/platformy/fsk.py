@@ -94,6 +94,7 @@ class MSX(Platforma):
     id = "msx"
     pocitac = "MSX"
     varianta = ""
+    pasmo = (300, 14000)       # doporučená ekvalizace (ořez pod, nad v Hz): 1200/2400 Hz (při 2400 Bd 2400/4800 Hz)
     barva = "#4F81BD"
     pripona = "cas"
     poradi = 45
@@ -133,6 +134,18 @@ class MSX(Platforma):
         s.chybi = [] if dat else [2]
         s.info.update({"delka_dat": len(data), "bloku": len(s.bloky), "texty": texty(data)})
         s._data = data  # type: ignore[attr-defined]
+
+    def cisty_signal(self, s: Soubor):
+        """Nosná 2400 Hz (před hlavičkou dlouhá), bajty se 2 stop bity, za blokem ticho."""
+        from ..jadro.cisty import Signal, fsk_bity, uart_bity, uvod
+        k = 1200 / s.info.get("baud", 1200)
+        kr, dl = 1e6 / 4800 * k, 1e6 / 2400 * k
+        sig = Signal()
+        for b in s.bloky:
+            sig.pulzy([kr] * int((16000 if b.typ == "hlavička" else 4000) / k))
+            fsk_bity(sig, uart_bity(b.data, 2), dl, 2, kr, 4)
+            sig.ticho(800_000 if b.typ == "hlavička" else 1_000_000)
+        return uvod(sig)
 
     def zapis(self, s: Soubor, cil: Path) -> list[Path]:
         cas = bytearray()
@@ -237,6 +250,7 @@ class Acorn(Platforma):
     id = "acorn"
     pocitac = "BBC Micro / Acorn Electron"
     varianta = ""
+    pasmo = (300, 10000)       # doporučená ekvalizace (ořez pod, nad v Hz): 1200/2400 Hz
     barva = "#C0504D"
     pripona = "uef"
     poradi = 46
@@ -266,6 +280,18 @@ class Acorn(Platforma):
         s.typ_bloku = "Soubor"
         s.info.update({"delka_dat": len(data), "bloku": len(s.bloky), "texty": texty(data)})
         s._data = data  # type: ignore[attr-defined]
+
+    def cisty_signal(self, s: Soubor):
+        """Jako UEF: nosná 2400 Hz (před prvním blokem 5 s), blok s 1 stop bitem, nosná, ticho."""
+        from ..jadro.cisty import Signal, fsk_bity, uart_bity, uvod
+        kr, dl = 1e6 / 4800, 1e6 / 2400
+        sig = Signal()
+        for i, b in enumerate(s.bloky):
+            sig.pulzy([kr] * (24000 if i == 0 else 2880))
+            fsk_bity(sig, uart_bity(b.data, 1), dl, 2, kr, 4)
+            sig.pulzy([kr] * 1200)
+            sig.ticho(1_000_000 if i + 1 < len(s.bloky) else 2_000_000)
+        return uvod(sig)
 
     def zapis(self, s: Soubor, cil: Path) -> list[Path]:
         out = [pripona(cil, ".uef")]

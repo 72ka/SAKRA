@@ -100,6 +100,30 @@ def pulzy_iq151(radky: list[str], kom: list[tuple[int, bytes, int]] | None = Non
     return runy_z_pulbitu(urovne, T)[0]
 
 
+def pulzy_iq151_soubor(jmeno: bytes, data: bytes, rate: int = 44100, chyba: int | None = None) -> list[int]:
+    """Datový soubor Komenia bez zavaděče: blok se jménem a blok s daty, hlavička 5 B se součty
+    (5. bajt = součet 'L' a hlavičky, za blokem součet všeho od 'L'). `chyba` = index bajtu dat k poškození."""
+    T = 500e-6 * rate
+    urovne: list = [("pauza", rate // 2)]
+    for i, obsah in enumerate((jmeno, data)):
+        n = len(obsah)
+        hl = bytes([n >> 8, n & 0xFF, 0, 0])
+        hl += bytes([(0x4C + sum(hl)) & 0xFF])
+        telo = obsah + bytes([n >> 8, n & 0xFF, 0x01, 0x09 if i == 0 else 0x06])
+        blok = bytes([0x4C]) + hl + telo
+        blok += bytes([sum(blok) & 0xFF])
+        if chyba is not None and i == 1:
+            blok = blok[:6 + chyba] + bytes([blok[6 + chyba] ^ 0x10]) + blok[7 + chyba:]
+        b2 = [0] * 600 + [1, 0, 0]
+        for x in blok:
+            b2 += [(x >> q) & 1 for q in range(7, -1, -1)]
+        b2 += [0] * 20
+        for bit in b2:
+            urovne += [bit, bit ^ 1]
+        urovne.append(("pauza", rate // 2))
+    return runy_z_pulbitu(urovne, T)[0]
+
+
 # ---------------------------------------------------------------- ZX81
 
 def zx81_p(n: int, seed: int = 3) -> bytes:
@@ -119,6 +143,50 @@ def pulzy_zx81(jmeno: bytes, data: bytes, rate: int = 44100) -> list[int]:
             us += [150.0] * (2 * n - 1) + [150.0 + 1300.0]
     us.append(TICHO)
     return pulzy_z_us(us, rate)
+
+
+def zx81_p_basic(kod: int = 900, seed: int = 4) -> bytes:
+    """Strukturálně platný .P: systémové proměnné, řádek 0 REM se „strojovým kódem“, display file (25× 76h)."""
+    rem = bytes([0xEA]) + np.random.default_rng(seed).integers(0, 256, kod, dtype=np.uint8).tobytes() + b"\x76"
+    radek = bytes([0, 0, len(rem) & 0xFF, len(rem) >> 8]) + rem
+    d_file = 0x407D + len(radek)
+    vars_ = d_file + 25
+    sv = bytearray(0x74)
+    sv[0x400C - 0x4009:0x400E - 0x4009] = d_file.to_bytes(2, "little")
+    sv[0x4010 - 0x4009:0x4012 - 0x4009] = vars_.to_bytes(2, "little")
+    sv[0x4014 - 0x4009:0x4016 - 0x4009] = (vars_ + 1).to_bytes(2, "little")
+    return bytes(sv) + radek + b"\x76" * 25 + b"\x80"
+
+
+def signal_zx81_obalka(jmeno: bytes, data: bytes, rate: int = 48000, vypadek: tuple[int, int] | None = None,
+                       seed: int = 2) -> np.ndarray:
+    """ROM záznam ZX81, jak ho dává kazeta muncher1: dávka pulzů je jen zvlnění (~3,3 kHz) na pomalém schodu,
+    v mezeře je pomalý hrb, záznam je střídavě vázaný (plovoucí nula). `vypadek` = (od bitu, počet bitů)
+    bez pulzů – zbude jen slabý schod."""
+    t_p = 300e-6
+    kusy = [np.zeros(int(0.5 * rate), np.float32)]
+    bity = [(x >> q) & 1 for x in jmeno[:-1] + bytes([jmeno[-1] | 0x80]) + data for q in range(7, -1, -1)]
+    for i, bit in enumerate(bity):
+        v = vypadek is not None and vypadek[0] <= i < vypadek[0] + vypadek[1]
+        n = int((9 if bit else 4) * t_p * rate)
+        t = np.arange(n) / rate
+        kusy.append((0.15 if v else 0.5) + (0.0 if v else 0.25) * np.sin(2 * np.pi * t / t_p))
+        g = int(1300e-6 * rate)
+        t = np.arange(g) / rate
+        hrb = 0.25 * np.sin(np.pi * np.clip((t - 400e-6) / 500e-6, 0, 1))      # „psí kus“ v mezeře
+        kusy.append(-0.4 + hrb)
+    kusy.append(np.zeros(int(0.5 * rate), np.float32))
+    x = np.concatenate(kusy).astype(np.float64)
+    a = np.exp(-2 * np.pi * 150 / rate)                  # střídavá vazba (horní propust ~150 Hz)
+    y = np.empty_like(x)
+    p_x = p_y = 0.0
+    for i, v in enumerate(x):
+        p_y = a * (p_y + v - p_x)
+        p_x = v
+        y[i] = p_y
+    y = np.convolve(y, np.ones(5) / 5, mode="same")       # zaoblení (dolní propust hlavy)
+    y += np.random.default_rng(seed).normal(0, 0.01, len(y))
+    return (0.8 * y / np.abs(y).max()).astype(np.float32)
 
 
 def pulzy_zx81_fast(data: bytes, rate: int = 44100) -> list[int]:

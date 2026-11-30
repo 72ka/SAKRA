@@ -10,7 +10,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QProcess, Qt, QThread, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDockWidget,
                                QApplication, QDoubleSpinBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMainWindow,
                                QMenu, QMenuBar, QMessageBox,
@@ -18,10 +18,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QTabWidget, QToolBar, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from .. import NAVOD, __version__
-from ..balicek import bezpecne_jmeno, exportuj as exportuj_balicek
-from ..jadro.analyza import (VysledekStrany, obnov_navrhy, oznac_usek_vysledku, prenes_rucni,
+from ..balicek import TIP_CISTY, bezpecne_jmeno, exportuj as exportuj_balicek
+from ..jadro.analyza import (VysledekStrany, obnov_navrhy, oznac_usek_vysledku, popis_upravy, prenes_rucni,
                               uplatni_rucni_useky, znovu_dekoduj_blok)
-from ..jadro.model import DRUHY_ZVUKU, Kazeta, Zaznam, cas_text
+from ..jadro.model import DRUHY_ZVUKU, SMAZANO, Kazeta, UpravaSignalu, Zaznam, cas_text
 from ..jadro.pulzy import odeber_hranu, vloz_hranu
 from ..jadro.texty import pocet
 from ..metadata import excel
@@ -231,11 +231,15 @@ class HlavniOkno(QMainWindow):
         self.tabulka.setModel(self.model)
         self.tabulka.setItemDelegate(VolbyDelegat(self.tabulka))
         self.tabulka.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.tabulka.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.tabulka.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)   # Ctrl/Shift = víc řádků
+        self.tabulka.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.tabulka.customContextMenuRequested.connect(self._nabidka_tabulky)
+        QShortcut(QKeySequence.StandardKey.Delete, self.tabulka, lambda: self.smaz_vybrane(self._vybrane_v_tabulce()),
+                  context=Qt.ShortcutContext.WidgetShortcut)      # jen tabulka, ne editor buňky
         self.tabulka.setAlternatingRowColors(True)
         self.tabulka.verticalHeader().setDefaultSectionSize(22)
         self.tabulka.verticalHeader().hide()
-        sirky = {"_strana": 60, "_stav": 110, "cas_od": 70, "cas_do": 70, "typ": 55, "platforma": 190,
+        sirky = {"_strana": 60, "_stav": 110, "cas_od": 70, "cas_do": 70, "_otacky": 72, "typ": 55, "platforma": 190,
                  "nazev": 190, "obsah": 75, "funkcni_orig": 95, "funkcni_edit": 90, "turbo": 100,
                  "nazev_bloku": 120, "typ_bloku": 75}
         for i, (_, pole) in enumerate(SLOUPCE):
@@ -283,6 +287,9 @@ class HlavniOkno(QMainWindow):
         self.strom.setHeaderLabels([tr("Obsah"), tr("Stav")])
         self.strom.setColumnWidth(0, 210)
         self.strom.itemClicked.connect(self._klik_ve_stromu)
+        self.strom.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)     # Ctrl/Shift = víc záznamů
+        QShortcut(QKeySequence.StandardKey.Delete, self.strom, lambda: self.smaz_vybrane(self._vybrane_ve_stromu()),
+                  context=Qt.ShortcutContext.WidgetShortcut)
         self.strom.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.strom.customContextMenuRequested.connect(
             lambda pos: self.nabidka_stromu(self.strom.itemAt(pos)).exec(self.strom.viewport().mapToGlobal(pos)))
@@ -396,6 +403,12 @@ class HlavniOkno(QMainWindow):
         self.akce_posunu = lista.addWidget(self.posun_kanalu)
         lista.addWidget(QLabel(tr("  Polarita: ")))
         lista.addWidget(self.volba_polarity)
+        self.akce_ekvalizace = QAction(tr("Ekvalizace…"), self)
+        self.akce_ekvalizace.setToolTip(tr("Ekvalizace kazety: ořez nepotřebných frekvencí, brum sítě, vlastní křivka "
+                                           "(upraví se jen signál pro analýzu)"))
+        self.akce_ekvalizace.setCheckable(True)
+        self.akce_ekvalizace.triggered.connect(lambda _: self.uprav_ekvalizaci())
+        lista.addAction(self.akce_ekvalizace)
         for klic, text in REZIMY:
             m_zobrazit.addAction(self.akce_rezimu[klic])
         prehrat = QAction(tr("Přehrát výběr"), self)
@@ -421,6 +434,11 @@ class HlavniOkno(QMainWindow):
         )
 
     def _nastav_kazetu(self, k: Kazeta) -> None:
+        # rozdělaná ruční úprava patří ke staré kazetě/výsledku – ukončit (jinak visí pruh a tlačítko
+        # zůstane zamáčknuté, další klik ho vypne a klik do signálu pak jen vybere blok)
+        self._ukonci_upravu()
+        self._vybrany = None
+        self.akce_uprava.setEnabled(False)
         self.kazeta = k
         self.model.nastav(k)
         self.karta.nastav(k)
@@ -434,6 +452,8 @@ class HlavniOkno(QMainWindow):
 
     def _obnov_platformu(self):
         """Volba platformy kazety v liště (a v průvodci) podle kazety."""
+        if hasattr(self, "akce_ekvalizace"):
+            self.akce_ekvalizace.setChecked(self.kazeta.ekvalizace.rezim != "vypnuto")
         self.volba_platformy.setCurrentIndex(max(0, self.volba_platformy.findData(self.kazeta.platforma)))
         if hasattr(self, "pruvodce"):
             self.pruvodce.vyber_platformy.nastav(self.kazeta.platforma)
@@ -459,6 +479,39 @@ class HlavniOkno(QMainWindow):
         self.nastav_platformu(nova)
         if nahravky:
             self.analyzuj(nahravky)
+
+    def uprav_ekvalizaci(self) -> None:
+        """Dialog ekvalizace kazety; změna = nová analýza všech stran."""
+        from .ekvalizace import DialogEkvalizace
+        from ..jadro import ekvalizace as ekv
+        self._obnov_platformu()
+        spektrum, rate = None, 48000
+        s = next((s for s in self.kazeta.strany if s.cislo == self.strana.currentData() and s.nahravka), None) \
+            or next((s for s in self.kazeta.strany if s.nahravka), None)
+        if s and Path(s.nahravka).exists():
+            try:
+                f, db, rate = ekv.spektrum_souboru(s.nahravka, max(0, s.kanal))
+                spektrum = (f, db)
+            except Exception:  # noqa: BLE001 – graf bez spektra
+                spektrum = None
+        d = DialogEkvalizace(self.kazeta.ekvalizace, self.kazeta.platforma, spektrum, rate, self)
+        if d.exec() != QDialog.DialogCode.Accepted:
+            return
+        nova = d.hodnota()
+        stara = self.kazeta.ekvalizace
+        self.kazeta.ekvalizace = nova
+        self._obnov_platformu()
+        if ekv.klic(ekv.ucinna(nova, self.kazeta.platforma)) == ekv.klic(ekv.ucinna(stara, self.kazeta.platforma)):
+            return
+        nahravky = {s.cislo: Path(s.nahravka) for s in self.kazeta.strany if s.nahravka and Path(s.nahravka).exists()}
+        if not nahravky:
+            return
+        if self.ukol and self.ukol.isRunning():
+            QMessageBox.information(self, "SAKRA", tr("Ekvalizace se použije při příští analýze (běží jiná úloha)."))
+            return
+        self._zapis(tr("Ekvalizace: {0} – nová analýza stran.").format(
+            ekv.popis(ekv.ucinna(nova, self.kazeta.platforma)) or tr("vypnuto")))
+        self.analyzuj(nahravky)
 
     def _zmena(self):
         self._obnov_strom()
@@ -504,6 +557,14 @@ class HlavniOkno(QMainWindow):
 
     def _zobraz_stranu(self, *_):
         cislo = self.strana.currentData()
+        if self.uprava is not None and self.uprava["v"] is not self.vysledky.get(cislo):
+            # úprava jiné strany (nebo staré analýzy): uložit / zahodit, nebo zůstat na její straně
+            if not self._potvrd_upravu():
+                i = self.strana.findData(self.uprava["v"].strana.cislo)
+                self.strana.blockSignals(True)
+                self.strana.setCurrentIndex(i)
+                self.strana.blockSignals(False)
+                return
         self._kotva_pulzu = None
         self.osa.nastav(self.vysledky.get(cislo))
         self._obnov_volby()
@@ -568,15 +629,19 @@ class HlavniOkno(QMainWindow):
         if (kanal, polarita, posun) == (s.volba_kanalu, s.polarita, s.posun_kanalu if kanal == "soucet" else None):
             self._obnov_volby()
             return
+        if self.uprava is not None and self.uprava["v"].strana is s:
+            self._ukonci_upravu()               # uloží se do strany – dotaz níž ji zahrne
         rucni = [z.nazev for z in s.zaznamy if z.soubor and any(b.oprava.startswith("ruční úprava")
                                                                   for b in z.soubor.bloky)]
-        if rucni and QMessageBox.question(
+        if (rucni or s.upravy_signalu) and QMessageBox.question(
                 self, "SAKRA", tr("Nová analýza strany zahodí ruční úpravy signálu (") + ", ".join(rucni[:3])
                 + tr("). Pokračovat?")) != QMessageBox.StandardButton.Yes:
             self._obnov_volby()
             return
-        if self.uprava is not None:
-            self.akce_uprava.setChecked(False)
+        if not self._potvrd_upravu():
+            self._obnov_volby()
+            return
+        s.upravy_signalu = []                   # jiný kanál/polarita = jiné pulzy, úpravy by neseděly
         s.volba_kanalu, s.polarita, s.posun_kanalu = kanal, polarita, posun
         if kanal == "soucet":
             self._zapis(tr("Strana {0}: součet L+P, posun P {1}.").format(
@@ -646,6 +711,11 @@ class HlavniOkno(QMainWindow):
                     casti.append((tr("levý"), tr("pravý"))[min(1, v.nahravka.kanal)] + tr(" kanál"))
             if sig.get("polarita_obracena"):
                 casti.append(tr("obrácená polarita"))
+            if sig.get("ekvalizace"):
+                casti.append(tr("ekvalizace"))
+                self.info_strany.setToolTip(tr("Ekvalizace: {0}").format(sig["ekvalizace"]))
+            else:
+                self.info_strany.setToolTip("")
             self.info_strany.setText(" · ".join(casti))
         else:
             self.info_strany.setText("")
@@ -799,39 +869,130 @@ class HlavniOkno(QMainWindow):
         if z:
             self._vyber_zaznam(z)
 
-    def nabidka_stromu(self, it) -> QMenu:
-        """Pravé tlačítko v Obsahu kazety: záznam označit jako šum / hudbu / řeč, ruční označení zrušit."""
-        m = QMenu(self)
+    def _strana_zaznamu(self, z: Zaznam) -> int | None:
+        return next((s.cislo for s in self.kazeta.strany if z in s.zaznamy), None)
+
+    def nabidka_stromu(self, it, vybrane: list[Zaznam] | None = None) -> QMenu:
+        """Pravé tlačítko v Obsahu kazety: záznam (nebo víc vybraných) označit jako šum / hudbu / řeč / tón,
+        ruční označení zrušit; na straně označit celou stranu (programy zůstanou). `vybrane` = záznamy
+        vybrané ve stromu; bez nich se vezmou z výběru stromu."""
         d = it.data(0, Qt.ItemDataRole.UserRole) if it is not None else None
+        if d and d[0] == "strana":
+            return self._nabidka_strany(d[1])
         if not d or d[0] != "zaznam":
+            m = QMenu(self)
             a = m.addAction(tr("Označit lze záznam (nerozpoznaný úsek, zvuk nebo program)"))
             a.setEnabled(False)
             return m
-        z = d[1]
-        strana = next((s.cislo for s in self.kazeta.strany if z in s.zaznamy), None)
-        if z.cas_od is None or z.cas_do is None or strana not in self.vysledky:
+        if vybrane is None:
+            vybrane = self._vybrane_ve_stromu()
+        return self.nabidka_zaznamu(vybrane if d[1] in vybrane else [d[1]])
+
+    def nabidka_zaznamu(self, zaznamy: list[Zaznam]) -> QMenu:
+        """Nabídka označení pro jeden nebo víc záznamů (strom i tabulka Obsah pásky)."""
+        m = QMenu(self)
+        lze = [(self._strana_zaznamu(z), z) for z in zaznamy]
+        lze = [(c, z) for c, z in lze if z.cas_od is not None and z.cas_do is not None and c in self.vysledky]
+        if not lze:
             a = m.addAction(tr("Označit jde jen u načtené nahrávky strany"))
             a.setEnabled(False)
             return m
-        if z.rucni_usek:
-            druh = z.nazev.strip("()")
-            m.addAction(tr("Zrušit označení „{0}“").format(tr(druh)),
-                        lambda: self._oznac_usek(z.cas_od, z.cas_do, "", strana))
+        if len(lze) == 1:
+            c, z = lze[0]
+            if z.rucni_usek:
+                druh = z.nazev.strip("()")
+                m.addAction(tr("Zrušit označení „{0}“").format(tr(druh)),
+                            lambda: self._oznac_usek(z.cas_od, z.cas_do, "", c))
+                return m
+            m.addSection(f"{cas_text(z.cas_od)} – {cas_text(z.cas_do)}  {tr_data(z.nazev)}")
+            for druh in DRUHY_ZVUKU:
+                m.addAction(tr("Označit jako: {0}").format(tr(druh)),
+                            lambda d=druh: self._oznac_usek(z.cas_od, z.cas_do, d, c, z.soubor))
+            m.addSeparator()
+            m.addAction(tr("Smazat úsek (Delete)"), lambda: self._oznac_usek(z.cas_od, z.cas_do, SMAZANO, c, z.soubor))
             return m
-        m.addSection(f"{cas_text(z.cas_od)} – {cas_text(z.cas_do)}  {tr_data(z.nazev)}")
+        useky = [(c, z.cas_od, z.cas_do, z.soubor) for c, z in lze]
+        m.addSection(tr("Vybrané záznamy: {0}").format(len(useky)))
         for druh in DRUHY_ZVUKU:
-            m.addAction(tr("Označit jako: {0}").format(tr(druh)),
-                        lambda d=druh: self._oznac_usek(z.cas_od, z.cas_do, d, strana))
+            m.addAction(tr("Označit vybrané jako: {0}").format(tr(druh)),
+                        lambda d=druh: self._oznac_useky(useky, d))
+        m.addSeparator()
+        m.addAction(tr("Smazat vybrané (Delete)"), lambda: self._oznac_useky(useky, SMAZANO))
+        rucni = [(c, z.cas_od, z.cas_do) for c, z in lze if z.rucni_usek]
+        if rucni:
+            m.addAction(tr("Zrušit označení vybraných ({0})").format(len(rucni)),
+                        lambda: self._oznac_useky(rucni, ""))
         return m
 
-    def _oznac_usek(self, od: float, do: float, druh: str, strana: int | None = None):
+    def _nabidka_strany(self, cislo: int) -> QMenu:
+        """Celá strana najednou: všechno kromě rozpoznaných programů označit jako šum / hudbu / řeč / tón."""
+        m = QMenu(self)
+        s = next((s for s in self.kazeta.strany if s.cislo == cislo), None)
+        if s is None or cislo not in self.vysledky:
+            a = m.addAction(tr("Označit jde jen u načtené nahrávky strany"))
+            a.setEnabled(False)
+            return m
+        konec = max([s.delka] + [z.cas_do for z in s.zaznamy if z.cas_do is not None])
+        m.addSection(tr("Strana {0} – celá strana (programy zůstanou)").format(cislo))
+        for druh in DRUHY_ZVUKU:
+            m.addAction(tr("Označit celou stranu jako: {0}").format(tr(druh)),
+                        lambda d=druh: self._oznac_useky([(cislo, 0.0, konec)], d))
+        if s.rucni_useky:
+            m.addSeparator()
+            m.addAction(tr("Zrušit všechna označení strany"),
+                        lambda: self._oznac_useky([(cislo, 0.0, konec)], ""))
+        return m
+
+    def _vybrane_ve_stromu(self) -> list[Zaznam]:
+        return [x.data(0, Qt.ItemDataRole.UserRole)[1] for x in self.strom.selectedItems()
+                if (x.data(0, Qt.ItemDataRole.UserRole) or ("",))[0] == "zaznam"]
+
+    def _vybrane_v_tabulce(self) -> list[Zaznam]:
+        return [self.model.radky[i.row()][1] for i in self.tabulka.selectionModel().selectedRows()]
+
+    def smaz_vybrane(self, zaznamy: list[Zaznam]):
+        """Delete: vybrané úseky smazat (ruční označení „smazáno“ – analýza je vynechá, na ose jde vrátit)."""
+        useky = [(self._strana_zaznamu(z), z.cas_od, z.cas_do, z.soubor) for z in zaznamy
+                 if z.cas_od is not None and z.cas_do is not None]
+        useky = [u for u in useky if u[0] in self.vysledky]
+        if useky:
+            self._oznac_useky(useky, SMAZANO)
+
+    def _nabidka_tabulky(self, pos):
+        idx = self.tabulka.indexAt(pos)
+        if not idx.isValid():
+            return
+        radky = sorted({i.row() for i in self.tabulka.selectionModel().selectedRows()})
+        if idx.row() not in radky:
+            radky = [idx.row()]
+        m = self.nabidka_zaznamu([self.model.radky[r][1] for r in radky])
+        m.exec(self.tabulka.viewport().mapToGlobal(pos))
+
+    def _oznac_usek(self, od: float, do: float, druh: str, strana: int | None = None, program=None):
         """Ručně označený úsek (šum, hudba, řeč) z časové osy nebo Obsahu kazety: hned se promítne do obsahu
         a analýza ho příště vynechá; prázdný druh = zrušit označení. Bez `strana` = strana na časové ose."""
-        v = self.vysledky.get(strana) if strana is not None else self.osa.v
-        if v is None:
+        if strana is None:
+            if self.osa.v is None:
+                return
+            strana = self.osa.v.strana.cislo
+        self._oznac_useky([(strana, od, do, program)], druh)
+
+    def _oznac_useky(self, useky: list[tuple], druh: str):
+        """Označí (nebo zruší) víc úseků najednou – [(strana, od, do[, program])]; `program` = řádek programu
+        (označí se právě ten, jiné programy zůstanou). Obsah se přepočítá jednou za stranu."""
+        useky = [tuple(u) + (None,) * (4 - len(u)) for u in useky]
+        hotove = []
+        for cislo in dict.fromkeys(u[0] for u in useky):
+            v = self.vysledky.get(cislo)
+            if v is None:
+                continue
+            for c, od, do, program in useky:
+                if c == cislo:
+                    oznac_usek_vysledku(v, od, do, druh, program)
+                    hotove.append((c, od, do))
+            uplatni_rucni_useky(v)
+        if not hotove:
             return
-        oznac_usek_vysledku(v, od, do, druh)
-        uplatni_rucni_useky(v)
         self.osa.vyber = None
         self.model.obnov()
         self._obnov_strom()
@@ -841,12 +1002,22 @@ class HlavniOkno(QMainWindow):
         self.osa.update()
         if hasattr(self, "pruvodce"):
             self.pruvodce.obnov()
-        if druh:
-            self._zapis(tr("Strana {0}: úsek {1} – {2} označen jako {3} (analýza ho vynechá).").format(
-                v.strana.cislo, cas_text(od), cas_text(do), tr(druh)))
+        if druh == SMAZANO:
+            self._zapis(tr("Smazáno úseků: {0} (analýza je vynechá; na časové ose jde smazání zrušit).").format(
+                len(hotove)))
+        elif len(hotove) == 1:
+            c, od, do = hotove[0]
+            if druh:
+                self._zapis(tr("Strana {0}: úsek {1} – {2} označen jako {3} (analýza ho vynechá).").format(
+                    c, cas_text(od), cas_text(do), tr(druh)))
+            else:
+                self._zapis(tr("Strana {0}: označení úseku {1} – {2} zrušeno; program v něm najde až nová "
+                               "analýza strany.").format(c, cas_text(od), cas_text(do)))
+        elif druh:
+            self._zapis(tr("Označeno úseků: {0} jako {1} (analýza je vynechá).").format(len(hotove), tr(druh)))
         else:
-            self._zapis(tr("Strana {0}: označení úseku {1} – {2} zrušeno; program v něm najde až nová "
-                           "analýza strany.").format(v.strana.cislo, cas_text(od), cas_text(do)))
+            self._zapis(tr("Zrušeno označení úseků: {0}; programy v nich najde až nová analýza strany.").format(
+                len(hotove)))
 
     # ------------------------------------------------------------ režimy
     def prepni_rezim(self, klic: str):
@@ -932,10 +1103,16 @@ class HlavniOkno(QMainWindow):
             QMessageBox.information(self, "SAKRA",
                                     tr("Vyberte program s vadným blokem (nahrávka musí být načtená)."))
             return
+        # dřív uložená úprava téhož bloku (projekt) – pokračuje se v ní
+        zaklad = next((x for x in v.strana.upravy_signalu
+                       if min(x.konec, blok.konec) - max(x.zacatek, blok.zacatek) > 0.5 * (x.konec - x.zacatek)
+                       and (x.cislo is None or blok.cislo in (None, x.cislo))), None)
+        prace = (UpravaSignalu(zaklad.zacatek, zaklad.konec, zaklad.cislo, list(zaklad.pridane), list(zaklad.odebrane))
+                 if zaklad else UpravaSignalu(blok.zacatek, blok.konec, blok.cislo))
         self.uprava = {"z": z, "s": s, "b": blok, "puvodni_blok": blok, "puvodni_pulzy": v.pulzy, "v": v,
-                       "pridano": 0, "odebrano": 0}
+                       "zaklad": zaklad, "u": prace}
         self.osa.rezim_upravy = True
-        self.osa.pridane = set()
+        self.osa.pridane = set(prace.pridane)
         if self._v_pohledu(blok, od, do) and do - od < blok.konec - blok.zacatek + 1.0:
             self.osa.vyber = (blok.zacatek, blok.konec)     # přiblížení na poškozené místo zůstává
             self.osa.update()
@@ -980,18 +1157,21 @@ class HlavniOkno(QMainWindow):
                 return
             hr = int(p.hrany[i])
             v.pulzy = odeber_hranu(p, i)
-            if hr in self.osa.pridane:
-                self.osa.pridane.discard(hr)
-                u["pridano"] -= 1
+            self.osa.pridane.discard(hr)
+            if hr in u["u"].pridane:            # odebrán přidaný přechod – jako by nebyl
+                u["u"].pridane.remove(hr)
             else:
-                u["odebrano"] += 1
+                u["u"].odebrane.append(hr)
         else:
             x = vzorek                          # přesně tam, kam uživatel klikl (bez přichycení)
             if x in set(p.hrany[max(0, np.searchsorted(p.hrany, x) - 1):np.searchsorted(p.hrany, x) + 1].tolist()):
                 return
             v.pulzy = vloz_hranu(p, x)
-            self.osa.pridane.add(x)
-            u["pridano"] += 1
+            if x in u["u"].odebrane:            # vrácen odebraný původní přechod
+                u["u"].odebrane.remove(x)
+            else:
+                u["u"].pridane.append(x)
+                self.osa.pridane.add(x)
         self._zkontroluj_blok()
 
     def _zkontroluj_blok(self):
@@ -999,15 +1179,13 @@ class HlavniOkno(QMainWindow):
         u = self.uprava
         s, z = u["s"], u["z"]
         nb = znovu_dekoduj_blok(u["v"], s, u["puvodni_blok"])
-        zmeny = tr("přidáno {0}, odebráno {1} přechodů").format(u['pridano'], u['odebrano'])
+        zmeny = tr("přidáno {0}, odebráno {1} přechodů").format(len(u["u"].pridane), len(u["u"].odebrane))
         if nb is None:
             self._stav_upravy(tr("✗ Blok se z upraveného signálu nepodařilo přečíst ({0}).").format(zmeny),
                               "#E04848")
         else:
-            if nb.ok:
-                nb.oprava = "ruční úprava signálu (+{0}/−{1} přechodů)".format(
-                    u['pridano'], u['odebrano']
-                )  # data česky
+            if u["u"].pridane or u["u"].odebrane:
+                nb.oprava = popis_upravy(u["u"], nb.ok)     # data česky; i neúplná úprava je vidět
             self._nahrad_blok(nb)
             cislo = f" {nb.cislo}" if nb.cislo is not None else ""
             if nb.ok:
@@ -1047,19 +1225,75 @@ class HlavniOkno(QMainWindow):
             return
         u["v"].pulzy = u["puvodni_pulzy"]
         self._nahrad_blok(u["puvodni_blok"])
-        u["pridano"] = u["odebrano"] = 0
-        self.osa.pridane = set()
+        z = u["zaklad"]
+        u["u"] = (UpravaSignalu(z.zacatek, z.konec, z.cislo, list(z.pridane), list(z.odebrane)) if z
+                  else UpravaSignalu(u["puvodni_blok"].zacatek, u["puvodni_blok"].konec, u["puvodni_blok"].cislo))
+        self.osa.pridane = set(u["u"].pridane)
         self.osa.update()
-        self._stav_upravy(tr("Úpravy vráceny – blok je v původním stavu."), "")
+        self._stav_upravy(tr("Úpravy vráceny – blok je ve stavu před touto úpravou."), "")
         self._zmena_pohledu(self.osa.od, self.osa.do)
 
-    def _ukonci_upravu(self):
+    def _uprava_zmenena(self) -> bool:
+        """Rozdělaná úprava se liší od uloženého stavu (projektu)."""
         u = self.uprava
-        if u is not None and not u["b"].ok and (u["pridano"] or u["odebrano"]):
-            self._vrat_upravy()                 # nedokončenou úpravu nenechávat v datech
-            self._zapis(tr("Ruční úprava ukončena bez opravy – blok vrácen do původního stavu."))
-        elif u is not None and u["b"] is not u["puvodni_blok"] and u["b"].ok:
-            self._zapis(tr("Ruční úprava: {0} – {1}.").format(u['z'].nazev, u['b'].oprava))
+        if u is None:
+            return False
+        z = u["zaklad"]
+        return (sorted(u["u"].pridane), sorted(u["u"].odebrane)) != \
+            ((sorted(z.pridane), sorted(z.odebrane)) if z else ([], []))
+
+    def _dotaz_upravy(self) -> str:
+        """'ulozit' / 'zahodit' / 'zrusit' – rozdělaná ruční úprava před odchodem z kazety nebo strany."""
+        u = self.uprava
+        b = u["b"]
+        cislo = f" {b.cislo}" if b.cislo is not None else ""
+        stav = tr("součet sedí") if b.ok else tr("součet zatím nesedí")
+        m = QMessageBox(QMessageBox.Icon.Question, "SAKRA",
+                        tr("Rozdělaná ruční úprava bloku{0} programu „{1}“ ({2}, +{3}/−{4} přechodů). "
+                           "Uložit ji, nebo zahodit?").format(cislo, u["z"].nazev, stav, len(u["u"].pridane),
+                                                             len(u["u"].odebrane)),
+                        QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
+                        | QMessageBox.StandardButton.Cancel, self)
+        m.setDefaultButton(QMessageBox.StandardButton.Save)
+        odp = m.exec()
+        return {QMessageBox.StandardButton.Save: "ulozit",
+                QMessageBox.StandardButton.Discard: "zahodit"}.get(QMessageBox.StandardButton(odp), "zrusit")
+
+    def _potvrd_upravu(self) -> bool:
+        """Před otevřením jiné kazety, projektu, nahrávek, novou analýzou, přepnutím strany a zavřením:
+        rozdělanou ruční úpravu uložit, nebo zahodit. False = uživatel to zrušil (zůstat v úpravě)."""
+        if self.uprava is None:
+            return True
+        if not self._uprava_zmenena():
+            self._ukonci_upravu()
+            return True
+        odp = self._dotaz_upravy()
+        if odp == "zrusit":
+            return False
+        self._ukonci_upravu(ulozit=odp == "ulozit")
+        return True
+
+    def _ukonci_upravu(self, ulozit: bool = True):
+        """Konec ruční úpravy. `ulozit`: úprava zůstane v datech a v projektu (i když součet ještě nesedí),
+        jinak se blok vrátí do stavu před úpravou."""
+        u = self.uprava
+        if u is not None and not ulozit:
+            if self._uprava_zmenena():
+                self._vrat_upravy()
+                self._zapis(tr("Ruční úprava zahozena – blok je ve stavu před úpravou."))
+        elif u is not None:
+            strana = u["v"].strana
+            if u["zaklad"] is not None and u["zaklad"] in strana.upravy_signalu:
+                strana.upravy_signalu.remove(u["zaklad"])
+            if u["u"].pridane or u["u"].odebrane:
+                strana.upravy_signalu.append(u["u"])
+            if self._uprava_zmenena():
+                if u["b"].ok:
+                    self._zapis(tr("Ruční úprava: {0} – {1}.").format(u['z'].nazev, u['b'].oprava))
+                else:
+                    self._zapis(tr("Ruční úprava uložena: {0} – součet bloku zatím nesedí (+{1}/−{2} přechodů); "
+                                   "v úpravě jde pokračovat i po otevření projektu.").format(
+                        u['z'].nazev, len(u["u"].pridane), len(u["u"].odebrane)))
         self.uprava = None
         self.osa.rezim_upravy = False
         self.osa.pridane = set()
@@ -1134,9 +1368,14 @@ class HlavniOkno(QMainWindow):
 
     # ------------------------------------------------------------ soubory
     def nova(self):
+        """Zavřít rozdělanou kazetu a začít novou (i uprostřed průvodce; běžící analýza se zahodí)."""
+        if not self._potvrd_upravu():
+            return False
         self.vysledky = {}
         self.cesta_projektu = None
         self._nastav_kazetu(self._nova_kazeta())
+        if hasattr(self, "pruvodce"):
+            self.pruvodce.reset()
 
     def nahraj_z_magnetofonu(self):
         """Strany kazety ze zvukového vstupu do WAV; nahrané se otevřou jako obvykle."""
@@ -1150,11 +1389,18 @@ class HlavniOkno(QMainWindow):
         """`zeptat`: u nové kazety se zeptat na platformu (výchozí: jen při výběru souborů v dialogu)."""
         if zeptat is None:
             zeptat = not cesty
+        if not self._potvrd_upravu():
+            return
         if not cesty:
             cesty, _ = QFileDialog.getOpenFileNames(self, tr("Nahrávky stran kazety"), self._slozka(), FILTR_ZVUK)
         if not cesty:
             return
         self._pamatuj(cesty[0])
+        if hasattr(self, "pruvodce") and self.pruvodce.v_popredi():
+            # v průvodci: nová kazeta s vybranými nahrávkami, dál se pokračuje kroky průvodce
+            self.nova()
+            self.pruvodce.pridej_soubory([Path(c) for c in cesty])
+            return
         obsazene = {s.cislo for s in self.kazeta.strany if s.nahravka}
         if zeptat and not obsazene:        # nová kazeta: pro jaký počítač je? (ruční volba = rychlejší zpracování)
             d = DialogPlatformy(self.kazeta.platforma, self)
@@ -1172,7 +1418,12 @@ class HlavniOkno(QMainWindow):
         self.analyzuj(nahravky)
 
     def analyzuj(self, nahravky: dict[int, Path], dale=None, prubeh=None):
+        kazeta = self.kazeta
+
         def po(vysledky):
+            if self.kazeta is not kazeta:      # mezitím Nová kazeta / jiný projekt – výsledek nepatří sem
+                self._zapis(tr("Analýza zavřené kazety doběhla – výsledek se zahazuje."))
+                return
             ostatni = {k: v for k, v in self.vysledky.items() if k not in vysledky}
             vloz_vysledky(self.kazeta, vysledky, ostatni)
             self.vysledky.update(vysledky)
@@ -1197,10 +1448,13 @@ class HlavniOkno(QMainWindow):
         volby = {s.cislo: (s.volba_kanalu, s.polarita, s.posun_kanalu) for s in self.kazeta.strany}
         platforma = self.kazeta.platforma
         rucni = {s.cislo: list(s.rucni_useky) for s in self.kazeta.strany}
+        ekvalizace = self.kazeta.ekvalizace
         self._spust(tr("Analyzuji ") + ", ".join(p.name for p in nahravky.values()),
-                    lambda pr: analyzuj_strany(nahravky, pr, volby, platforma, rucni), po, prubeh)
+                    lambda pr: analyzuj_strany(nahravky, pr, volby, platforma, rucni, ekvalizace), po, prubeh)
 
     def otevri_projekt(self, cesta=None):
+        if not self._potvrd_upravu():
+            return
         if not cesta:
             cesta, _ = QFileDialog.getOpenFileName(self, tr("Otevřít projekt"), self._slozka(),
                                                    tr("Projekt SAKRA (*{0})").format(PRIPONA))
@@ -1217,8 +1471,10 @@ class HlavniOkno(QMainWindow):
         self._nastav_kazetu(k)
         self._zapis(tr("Otevřen projekt {0}").format(cesta))
         nahravky = {s.cislo: Path(s.nahravka) for s in k.strany if s.nahravka and Path(s.nahravka).exists()}
+        if hasattr(self, "pruvodce"):
+            self.pruvodce.nacti_kazetu(nahravky)
         if nahravky:          # znovu načíst nahrávky kvůli časové ose (ruční údaje zůstanou)
-            self.analyzuj(nahravky)
+            self.analyzuj(nahravky, dale=self.pruvodce.oznac_analyzovano if hasattr(self, "pruvodce") else None)
 
     def uloz_projekt(self):
         cesta = self.cesta_projektu
@@ -1300,9 +1556,10 @@ class HlavniOkno(QMainWindow):
                                               or kam.text()))
         r.addWidget(b)
         lay.addLayout(r)
-        zdroj = QCheckBox(tr("Přiložit bezztrátovou kopii celé nahrávky (FLAC)"))
+        zdroj = QCheckBox(tr("Přiložit původní nahrávky stran"))
         zdroj.setChecked(True)
-        cisty = QCheckBox(tr("WAV programů jako čistý signál (u opravených programů vždy)"))
+        cisty = QCheckBox(tr("Clean WAV programů (čistý signál z přečtených dat, mono 22,05 kHz)"))
+        cisty.setToolTip(tr(TIP_CISTY))
         snimky = QCheckBox(tr("Snímky z emulátoru: nahrávací obrazovka a obrazovka po spuštění (ZX Spectrum)"))
         snimky.setChecked(True)
         lay.addWidget(zdroj)
@@ -1361,6 +1618,9 @@ class HlavniOkno(QMainWindow):
         nastaveni.zapamatuj_slozku("slozka", Path(cesta).parent)
 
     def closeEvent(self, e):
+        if not self._potvrd_upravu():
+            e.ignore()
+            return
         self.nastaveni.setValue("okno/geometrie", self.saveGeometry())
         self.prehravac.stop()
         if self.davky.bezi():

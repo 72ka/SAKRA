@@ -193,6 +193,7 @@ class POTAS(Platforma):
     id = "potas"
     pocitac = "POTAS"
     varianta = ""
+    pasmo = (300, 12000)       # doporučená ekvalizace (ořez pod, nad v Hz): buňka 204 µs: pulzy kolem 2,5–5 kHz
     barva = "#7A8B3C"
     pripona = "bin"
     poradi = 43
@@ -253,6 +254,28 @@ class POTAS(Platforma):
         s.info.update({"delka_dat": len(data), "bloku": len(s.bloky)})
         if s.typ_bloku == "Text (EDIS)":
             s.info["texty"] = [r for r in text_potas(data).splitlines() if sum(c.isalpha() for c in r) >= 4][:20]
+
+    def cisty_signal(self, s: Soubor):
+        """Buňka 204,4 µs: bit 0 = kmit (nahoru, dolů), bit 1 = klid. Každý blok: úvodní tón 1 s (samé 0),
+        FC 7E AA, data od LSB, 1 s ticha."""
+        from ..jadro.cisty import Signal, uvod
+        sig = Signal()
+        pul = BUNKA_US / 2
+        for b in s.bloky:
+            bity = [0] * int(1e6 / BUNKA_US)
+            for x in SYNC + b.data:
+                bity += [(x >> q) & 1 for q in range(8)]
+            for bit in bity + [1] * 200:
+                if bit:
+                    sig.uroven(0, BUNKA_US)          # klid (ne ticho – bez uzavírací hrany)
+                else:
+                    sig.uroven(1, pul)
+                    sig.uroven(-1, pul)
+            sig.ticho(1_000_000)
+        return uvod(sig)
+
+    def jen_wav(self, s: Soubor) -> bool:
+        return True                 # formát pro emulátor neexistuje – BIN jsou jen data
 
     def zapis(self, s: Soubor, cil: Path) -> list[Path]:
         out = [pripona(cil, ".bin")]

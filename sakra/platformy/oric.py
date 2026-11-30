@@ -110,6 +110,7 @@ class Oric(Platforma):
     id = "oric"
     pocitac = "Oric"
     varianta = ""
+    pasmo = (300, 10000)       # doporučená ekvalizace (ořez pod, nad v Hz): 1200/2400 Hz
     barva = "#E07B39"
     pripona = "tap"
     poradi = 47
@@ -158,6 +159,22 @@ class Oric(Platforma):
         s.info.update({"adresa": zac, "konec": kon, "autostart": "ano" if h[3] else "ne",
                        "delka_dat": len(data), "texty": texty(data)})
         s._data = data  # type: ignore[attr-defined]
+
+    def cisty_signal(self, s: Soubor):
+        """Úvod 256× 16h, 24h, hlavička, jméno a data; bajt = start, 8 bitů od LSB, parita, 4 stop bity.
+        Rychlý záznam: 1 = 208 + 208 µs, 0 = 208 + 417 µs; pomalý: 0 = 4 periody 1200 Hz, 1 = 8 period 2400 Hz."""
+        from ..jadro.cisty import Signal, uart_bity, uvod
+        kr, dl = 1e6 / 4800, 1e6 / 2400
+        bity = uart_bity(bytes([0x16] * 256 + [0x24]) + s.bloky[0].data, 4, parita=_parita)
+        d: list[float] = []
+        for b in bity:
+            if s.info.get("zaznam") == "pomalý":
+                d += [kr] * 16 if b else [dl] * 8
+            else:
+                d += [kr, kr] if b else [kr, dl]
+        sig = Signal()
+        sig.pulzy(d)
+        return uvod(sig)
 
     def zapis(self, s: Soubor, cil: Path) -> list[Path]:
         out = pripona(cil, ".tap")

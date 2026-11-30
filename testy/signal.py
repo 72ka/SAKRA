@@ -24,12 +24,12 @@ def uloz_wav(cesta, x: np.ndarray, rate: int, subtype: str = "PCM_16") -> None:
 
 # ---------------------------------------------------------------- Ondra
 
-def blok_tesla(typ: int, data: bytes, jmeno: bytes, cislo: int, bajt271: int = 5) -> bytes:
-    """Blok ROM Tesla (275 B) se správným součtem."""
+def blok_tesla(typ: int, data: bytes, jmeno: bytes, cislo: int, bajt271: int = 5, konec: bytes = b"\x10\x10") -> bytes:
+    """Blok ROM Tesla (275 B) se správným součtem. `konec`: dva bajty za součtem (SAPI-1 zapisuje 10 00)."""
     o = bytearray(b"\x10\x10\x10") + bytes([typ]) + data.ljust(255, b"\0")[:255] + jmeno.ljust(11)[:11]
     o += bytes([cislo, bajt271])
     o.append(sum(o[3:272]) & 0xFF)
-    o += b"\x10\x10"
+    o += konec
     return bytes(o)
 
 

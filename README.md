@@ -77,7 +77,7 @@ The interface is available in **English and Czech**; the screenshots above are f
 | SAPI-1 – MIKOS | CSW + TXT / BIN |
 | PMD 85, Didaktik Alfa, Consul 2717 | PTP (incl. non-standard blocks) + BIN |
 | Maťo | PTP with PMD 85 header + BIN |
-| IQ 151 (standard and Komenium) | Intel HEX |
+| IQ 151 (standard and Komenium) | Intel HEX; Komenium data files without a loader → BIN + TXT |
 | ZX Spectrum (standard and turbo) | TZX / TAP, loading screen and screen after start (built-in emulator) |
 | ZX81 (ROM and FASTSAVER) | P |
 | Commodore 64 / VIC-20 | TAP v1 + PRG |
@@ -89,7 +89,7 @@ The interface is available in **English and Czech**; the screenshots above are f
 | Oric | TAP |
 | POTAS (Czechoslovak army computer) | BIN + TXT (EDIS texts, BASIC listings) |
 | ŠMS VÚVT Žilina (Kansas City 300 Bd) | BIN |
-| unrecognized sections | CSW (exact pulses) + WAV excerpt; platform can be set by hand |
+| unrecognized sections | not stored separately (kept in the original recording); platform can be set by hand |
 
 ### Features
 
@@ -101,6 +101,12 @@ The interface is available in **English and Czech**; the screenshots above are f
 * Record a cassette side straight from the audio input (*File → Record from tape…*): level meter with clip
   warning, head azimuth alignment aid (pulse-length histogram with peak spread, L/R channel offset in µs),
   files named `<inventory number> (<side>).wav`, then processed as usual.
+* Tape position of every program in take-up reel revolutions from the start of the tape (like the counter
+  values in 8-bit catalogues) – measured from reel pulses with the remote control, otherwise estimated.
+* Tape deck remote control via the SAKRA-MGF adapter (Raspberry Pi Pico with optocouplers on the deck's
+  REMOTE connector, e.g. TASCAM 122 MKIII – schematic, parts and firmware in `hardware/magnetofon`):
+  transport buttons, deck state and reel pulses; *whole side automatically* rewinds, records and stops at
+  the end of the tape. It never records onto the cassette. A built-in simulator lets you try it without hardware.
 * Settings: default workstation profile pre-filled into every new cassette, profile management with JSON
   import/export, configurable folders, settings stored in the system, a custom INI file or a portable
   `sakra.ini` next to the program (or `SAKRA_NASTAVENI`), full settings export/import.
@@ -108,18 +114,28 @@ The interface is available in **English and Czech**; the screenshots above are f
   (or manually tuned) offset between tracks – helps with skewed heads and weak recordings.
 * Cassette and case photos from files or straight from a connected USB camera (optional OpenCV add-on,
   `pip install -e ".[kamera]"`).
-* Manual marking of noise, music and speech: Shift + drag on the timeline, right click → *Mark as*.
+* Manual marking of noise, music, speech and tone: Shift + drag on the timeline, right click → *Mark as*.
   The section gets its own row (Audio), and analysis skips it from then on (also after re-analysis;
   saved with the project).
 * Weak-signal markers on the timeline: places where the level inside a block drops against its surroundings
   (orange = weak read below 50 %, red = dropout below 25 %), so damaged spots are easy to find.
 * Three working modes: **Wizard** for volunteers, **Workbench** (waveform, pulses, length histogram, block map)
   and **Batch** processing with a watched folder.
-* Metadata exactly in the layout of the Herní archiv spreadsheet (Excel import/export), archive package with
-  FLAC copy of the recording, files of all programs, HTML/PDF protocol and SHA1SUMS. The wizard packs the package into a
-  single `.7z` file by default (LZMA2).
+* Metadata exactly in the layout of the Herní archiv spreadsheet (Excel import/export) and an archive package
+  with English names. The wizard packs it into a single `.7z` file by default (LZMA2):
+
+  ```
+  HH08518/
+    metadata_HH08518.xlsx        metadata spreadsheet (Herní archiv template)
+    HH08518 (1).wav, …           original side recordings, unchanged
+    REPORT/report_HH08518.json   all data, machine-readable
+    REPORT/SHA1SUMS              checksums (paths from the package root)
+    SIDE_1/KORAB/KORAB.csw       one folder per program: emulator formats,
+    SIDE_1/KORAB/KORAB.wav       Clean WAV (optional, mono 22.05 kHz), PNG screens (ZX Spectrum)
+    PHOTOS/                      cassette photos
+  ```
 * User interface in **English and Czech** (*File → Settings…*, follows the system language by default);
-  archive outputs (Excel template, protocol) stay in Czech as required by Herní archiv.
+  the Excel template stays in Czech as required by Herní archiv.
 * PDF manual in Czech (`sakra/dokumenty/SAKRA-navod.pdf`, also *Help → Manual*, F1).
 
 ### Running
@@ -151,7 +167,7 @@ Builds are made automatically by **GitHub Actions** ([`.github/workflows/sestave
 * every push runs the tests on Linux and Windows;
 * pushing a version tag builds everything and publishes a release with the files:
   ```bash
-  git tag v0.3.0a2 && git push origin v0.3.0a2
+  git tag v0.3.0a3 && git push origin v0.3.0a3
   ```
   (alpha/beta/rc versions are marked as pre-releases; set the same version in `sakra/__init__.py` and `pyproject.toml` first);
 * *Actions → Sestavení → Run workflow* builds on demand (files are attached to the run as artifacts).

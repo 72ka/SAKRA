@@ -1,7 +1,7 @@
 ﻿; Inno Setup 6 – instalátor SAKRA pro Windows (x64). Nejdřív sestavit dist\SAKRA (sestav_windows.bat).
 ; verze jde zadat zvenku (ISCC /DVerze=…, automatické sestavení na GitHubu)
 #ifndef Verze
-  #define Verze "0.3.0a2"
+  #define Verze "0.3.0a3"
 #endif
 
 [Setup]

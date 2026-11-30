@@ -66,15 +66,16 @@ class Projekt(unittest.TestCase):
 
         d = exportuj(k, tmp / "vystup", vysl)
         jmena = sorted(p.relative_to(d).as_posix() for p in d.rglob("*") if p.is_file())
-        self.assertIn("1-01 BAJKONUR 2.csw", jmena)
-        self.assertIn("1-01 BAJKONUR 2.wav", jmena)
-        self.assertIn("zdroj/HH01234-1.flac", jmena)
-        for n in ("HH01234.xlsx", "HH01234.json", "protokol.html", "SHA1SUMS"):
-            self.assertIn(n, jmena)
-        for radek in (d / "SHA1SUMS").read_text(encoding="utf-8").splitlines():
+        self.assertEqual(jmena, ["HH01234 (1).wav", "REPORT/SHA1SUMS", "REPORT/report_HH01234.json",
+                                 "SIDE_1/BAJKONUR 2/BAJKONUR 2.bin", "SIDE_1/BAJKONUR 2/BAJKONUR 2.csw",
+                                 "metadata_HH01234.xlsx"])          # bez výřezu nahrávky (ta je celá v kořeni)
+        self.assertEqual(sha1(d / "HH01234 (1).wav"), sha1(tmp / "HH01234 (1).wav"))   # původní nahrávka beze změny
+        soucty = (d / "REPORT" / "SHA1SUMS").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(soucty), len(jmena) - 1)
+        for radek in soucty:
             h, jm = radek.split("  ", 1)
             self.assertEqual(sha1(d / jm), h, jm)
-        k3 = excel.importuj(d / "HH01234.xlsx")
+        k3 = excel.importuj(d / "metadata_HH01234.xlsx")
         self.assertEqual(k3.strany[0].zaznamy[0].poznamky, "kresba")
 
 

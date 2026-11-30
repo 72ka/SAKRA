@@ -22,11 +22,14 @@ class HH08518Strana2(unittest.TestCase):
     def test_stav(self):
         stavy = {s.nazev: s.stav for s in self.v.soubory}
         self.assertEqual(stavy["MIKOS.KÓD"], "chyba")                # jen záznamy 4–5 z 5
-        self.assertEqual(stavy["BASIC EXP V5.0/G"], "chyba")         # výpadek signálu v bloku 48
+        # výpadek signálu v bloku 48: první čtení má 3 neznámé bajty (170–172), čtení s plovoucím středem
+        # je doplní (ostatních 272 B shodných, součet sedí)
+        self.assertEqual(stavy["BASIC EXP V5.0/G"], "opraveno")
         self.assertEqual([s.stav for s in self.v.soubory[2:]], ["ok"] * 17)
         basic = self.v.soubory[1]
-        self.assertEqual([b.cislo for b in basic.bloky if not b.ok], [48])
-        self.assertEqual(sum(b.ok for s in self.v.soubory if s.platforma == "ondra-tesla" for b in s.bloky), 182)
+        self.assertEqual([(b.cislo, b.oprava) for b in basic.bloky if b.oprava],
+                         [(48, "opakované čtení (plovoucí střed)")])
+        self.assertEqual(sum(b.ok for s in self.v.soubory if s.platforma == "ondra-tesla" for b in s.bloky), 183)
 
     def test_kopie_g2_shodne(self):
         g2 = [s for s in self.v.soubory if s.nazev == "G2 BAJKONUR"]

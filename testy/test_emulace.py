@@ -42,7 +42,7 @@ class Emulace(unittest.TestCase):
         self.assertEqual(nahled_programu(s)["emulace"], "lze")
         tmp = Path(tempfile.mkdtemp())
         vystup = zapis_snimky(s, tmp / "hra")
-        self.assertEqual([p.name for p in vystup], ["hra (po spuštění).png"])   # nahrávací je z bloku SCREEN$
+        self.assertEqual([p.name for p in vystup], ["hra.png"])   # nahrávací je z bloku SCREEN$
         n = nahled_programu(s)
         self.assertEqual(n["emulace"], "hotovo")
         self.assertEqual([p for p, _ in n["obrazky"]][-1].split(" (")[0], "Po spuštění")
@@ -63,12 +63,13 @@ class Export(unittest.TestCase):
         k = Kazeta()
         v = zpracuj(k, {1: tmp / "HH00100 (1).wav"})
         json.dumps(kazeta_do_json(k))
-        d = exportuj(k, tmp / "archiv", v, kopirovat_zdroj=False, pdf=False,
+        d = exportuj(k, tmp / "archiv", v, kopirovat_zdroj=False,
                      snimky=not zx_emulace.k_dispozici())
-        jmena = {p.name for p in d.iterdir()}
-        self.assertTrue({"HH00100.json", "SHA1SUMS", "1-01 HRA.tzx", "1-01 HRA (nahrávací obrazovka).png"} <= jmena)
+        jmena = {p.relative_to(d).as_posix() for p in d.rglob("*")}
+        self.assertTrue({"REPORT/report_HH00100.json", "REPORT/SHA1SUMS", "SIDE_1/HRA/HRA.tzx",
+                         "SIDE_1/HRA/HRA_loading.png"} <= jmena, jmena)
         if not zx_emulace.k_dispozici():
-            self.assertIn("1-01 HRA (po spuštění).png", jmena)
+            self.assertIn("SIDE_1/HRA/HRA.png", jmena)
 
 
 if __name__ == "__main__":

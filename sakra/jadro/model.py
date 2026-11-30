@@ -100,6 +100,8 @@ class Zaznam:
     soubor: Soubor | None = None   # technická data (není ve vzoru)
     nerozpoznano: bool = False
     rucni_usek: bool = False       # řádek ručně označeného úseku (šum, hudba, řeč) – viz Strana.rucni_useky
+    otacky_od: int | None = None   # otáčky navíjecí cívky od začátku pásky (viz jadro/otacky.py; není ve vzoru)
+    otacky_do: int | None = None
 
     @property
     def stav(self) -> str:
@@ -111,7 +113,8 @@ class Zaznam:
 
 
 ZADNA_DATA = "žádná data (šum, řeč, hudba…)"     # ruční určení nerozpoznaného úseku: není to program
-DRUHY_ZVUKU = ("šum", "hudba", "řeč")             # upřesnění úseku bez dat (ruční označení)
+DRUHY_ZVUKU = ("šum", "hudba", "řeč", "tón", "zaváděcí tón")   # upřesnění úseku bez dat (ruční označení)
+SMAZANO = "smazáno"        # ruční označení bez řádku v obsahu (drobný kus šumu apod.); analýza úsek vynechá
 VOLBY_ZVUKU = tuple(f"žádná data – {d}" for d in DRUHY_ZVUKU)   # volby v nabídce platformy
 NAZVY_BEZ_DAT = ("(žádná data)", "(zvukový záznam)") + tuple(f"({d})" for d in DRUHY_ZVUKU)
 
@@ -121,7 +124,19 @@ class RucniUsek:
     """Ručně označený úsek strany (šum, hudba, řeč): není to program a analýza ho vynechá."""
     zacatek: float                 # s
     konec: float
-    druh: str                      # DRUHY_ZVUKU
+    druh: str                      # DRUHY_ZVUKU nebo SMAZANO
+
+
+@dataclass
+class UpravaSignalu:
+    """Ruční úprava signálu u vadného bloku: přechody přes nulu přidané do pulzů strany a odebrané z nich
+    (vzorky nahrávky). Uloží se i úprava, po které součet bloku ještě nesedí – po otevření projektu se
+    přechody znovu uplatní a blok se z nich přečte."""
+    zacatek: float                 # blok, ke kterému úprava patří (s)
+    konec: float
+    cislo: int | None = None       # číslo bloku, je-li v datech
+    pridane: list[int] = field(default_factory=list)
+    odebrane: list[int] = field(default_factory=list)
 
 
 def druh_zvuku(text: str) -> str:
@@ -131,7 +146,7 @@ def druh_zvuku(text: str) -> str:
 
 def urci_platformu(z: Zaznam, text: str) -> None:
     """Ruční určení nerozpoznaného úseku: platforma ze seznamu, „(neznámá)“, nebo žádná data (typ Audio –
-    do balíčku jen výřez WAV, ne CSW)."""
+    v balíčku zůstává jen v původní nahrávce)."""
     if text == ZADNA_DATA or druh_zvuku(text):
         z.typ, z.platforma = "Audio", ""
         if z.nazev in ("", "(nerozpoznáno)") + NAZVY_BEZ_DAT:
@@ -157,7 +172,9 @@ class Strana:
     polarita: str = "auto"           # auto / normalni / obracena
     zaznamy: list[Zaznam] = field(default_factory=list)
     signal: dict[str, Any] = field(default_factory=dict)
+    pocitadlo: dict[str, Any] = field(default_factory=dict)      # otáčky záznamů: zdroj (změřeno / odhad), pásek
     rucni_useky: list[RucniUsek] = field(default_factory=list)   # šum/hudba/řeč – analýza je vynechá
+    upravy_signalu: list[UpravaSignalu] = field(default_factory=list)   # ruční úpravy přechodů u vadných bloků
 
 
 @dataclass
@@ -184,6 +201,19 @@ class Inventar:
 
 
 @dataclass
+class Ekvalizace:
+    """Úprava signálu kazety před analýzou (všechny strany): ořez nepotřebných frekvencí, potlačení brumu sítě
+    a vlastní křivka. Archivní kopie nahrávky a WAV programů zůstávají neupravené."""
+    rezim: str = "vypnuto"       # vypnuto / doporucena (podle platformy kazety) / vlastni
+    dolni_hz: float = 0.0        # ořez pod (horní propust); 0 = bez ořezu
+    horni_hz: float = 0.0        # ořez nad (dolní propust); 0 = bez ořezu
+    brum: bool = False           # potlačit brum sítě a jeho násobky
+    sit_hz: float = 50.0         # kmitočet sítě (50 Hz, 60 Hz)
+    nasobku: int = 3             # kolik násobků sítě potlačit (50, 100, 150 Hz…)
+    body: list = field(default_factory=list)     # vlastní křivka: [[Hz, dB], …], mezi body lineárně v log f
+
+
+@dataclass
 class Kazeta:
     inventar: Inventar = field(default_factory=Inventar)
     digitalizace: Digitalizace = field(default_factory=Digitalizace)
@@ -191,6 +221,7 @@ class Kazeta:
     poznamka: str = ""
     fotky: list[str] = field(default_factory=list)     # cesty k fotkám kazety a obalu
     platforma: str = ""          # pro jaký počítač kazeta je (zkusí se jen jeho dekodéry); "" = rozpoznat automaticky
+    ekvalizace: Ekvalizace = field(default_factory=Ekvalizace)
 
     def strana(self, cislo: int) -> Strana:
         for s in self.strany:
@@ -242,9 +273,10 @@ def _z_json(typ, d):
 
 
 _TYPY_POLI = {
-    ("Kazeta", "inventar"): Inventar, ("Kazeta", "digitalizace"): Digitalizace,
+    ("Kazeta", "inventar"): Inventar, ("Kazeta", "ekvalizace"): Ekvalizace, ("Kazeta", "digitalizace"): Digitalizace,
     ("Kazeta", "strany"): Strana, ("Strana", "zaznamy"): Zaznam,
     ("Zaznam", "soubor"): Soubor, ("Soubor", "bloky"): Blok, ("Strana", "rucni_useky"): RucniUsek,
+    ("Strana", "upravy_signalu"): UpravaSignalu,
 }
 
 

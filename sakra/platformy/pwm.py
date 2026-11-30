@@ -24,7 +24,7 @@ from ..jadro.signaly import bajty_msb, behy_us, dve_shluky, rady, xor
 from ..jadro.texty import jmeno, texty
 from .zaklad import Kontext, Platforma, pripona, podil_v_pasmu
 from .zx import BIT0 as ZX_BIT0, PILOT as ZX_PILOT, TYPY_HLAVICKY as ZX_TYPY
-from .zx import dokonci_program, nahled_programu, snimky_programu, zapis_program
+from .zx import cisty_programu, dokonci_program, nahled_programu, snimky_programu, zapis_program
 
 TAKT = 3.5      # taktů Z80 na µs (TZX)
 T2K_TYPY = {0x01: "Data", 0x03: "Monolitický strojový program", 0x04: "Binární soubor", 0xFF: "BASIC (tokenizovaný)"}
@@ -81,8 +81,9 @@ def pwm_bloky(p, u: Usek) -> list[dict]:
         k = int(np.argmin(platne)) if not platne.all() else len(sumy)
         bity = (sumy[:k] > (nula + jedna) / 2).astype(np.uint8)
         data = bajty_msb(bity)
-        # krátké útržky a bloky s neobvyklým příznakem by byly častěji náhoda než data
-        if len(data) < 4 or (data[0] not in (0x00, 0xFF, 0x2C, 0x16) and len(data) < 64):
+        # krátké útržky a bloky s neobvyklým příznakem by byly častěji náhoda než data; samé stejné bajty
+        # (tón, rozjezd pásky čtený jako úvod + nuly) mají XOR součet 0 a „prošly“ by kontrolou
+        if len(data) < 4 or (data[0] not in (0x00, 0xFF, 0x2C, 0x16) and len(data) < 64) or len(set(data)) == 1:
             continue
         out.append({"t0": p.cas(u.i0 + a), "t1": p.cas(u.i0 + min(j + 2 * k, len(r))), "data": data,
                     "pilot": P, "pilot_pocet": b - a, "sync": [float(x) for x in r[b:j]],
@@ -123,6 +124,7 @@ class Turbo(Platforma):
     id = "zx-turbo"
     pocitac = "ZX Spectrum"
     varianta = ""
+    pasmo = (200, 14000)       # doporučená ekvalizace (ořez pod, nad v Hz): turbo: kratší pulzy než ROM
     barva = "#F08A5D"
     pripona = "tzx"
     poradi = 21
@@ -153,6 +155,28 @@ class Turbo(Platforma):
 
     def snimky(self, s: Soubor) -> dict:
         return snimky_programu(s)
+
+    def cisty_signal(self, s: Soubor):
+        return cisty_programu(s)
+
+
+def _casovani_us(s: Soubor, i: int) -> dict:
+    """Naměřené časování bloku i v µs (pilot, pilot_pocet, sync, nula, jedna)."""
+    c = s.info.get("casovani", [])
+    c = (c[i] if i < len(c) else (c[-1] if c else {})) or {}
+    return {"pilot": c.get("pilot", 619.4), "pilot_pocet": c.get("pilot_pocet", 3223),
+            "sync": c.get("sync") or [c.get("nula", 244.3)] * 2, "nula": c.get("nula", 244.3),
+            "jedna": c.get("jedna", 488.6)}
+
+
+def cisty_pwm(s: Soubor, dovetek: bytes = b""):
+    """Čistý signál bloků s naměřeným časováním (Turbo 2000, CPC); `dovetek` = bajty za každým blokem."""
+    from ..jadro.cisty import Signal, pwm_blok, uvod
+    sig = Signal()
+    for i, b in enumerate(s.bloky):
+        c = _casovani_us(s, i)
+        pwm_blok(sig, b.data + dovetek, c["pilot"], c["pilot_pocet"], c["sync"], c["nula"], c["jedna"])
+    return uvod(sig)
 
 
 def _casovani(s: Soubor, i: int) -> dict:
@@ -246,6 +270,7 @@ class AtariT2K(Platforma):
     id = "atari-t2k"
     pocitac = "Atari 8bit"
     varianta = ""
+    pasmo = (200, 14000)       # doporučená ekvalizace (ořez pod, nad v Hz): turbo PWM
     barva = "#B8467A"
     pripona = "cas"
     poradi = 49
@@ -258,6 +283,9 @@ class AtariT2K(Platforma):
 
     def dokonci(self, s: Soubor) -> None:
         _dokonci_xor(s)
+
+    def cisty_signal(self, s: Soubor):
+        return cisty_pwm(s)
 
     def zapis(self, s: Soubor, cil: Path) -> list[Path]:
         out = [pripona(cil, ".cas")]
@@ -319,6 +347,7 @@ class CPC(Platforma):
     id = "cpc"
     pocitac = "Amstrad CPC"
     varianta = ""
+    pasmo = (200, 12000)       # doporučená ekvalizace (ořez pod, nad v Hz): PWM 1000–2000 Bd
     barva = "#2E9C9C"
     pripona = "cdt"
     poradi = 50
@@ -354,6 +383,9 @@ class CPC(Platforma):
         s.nazev = s.nazev_bloku or "(bez jména)"
         s.info.update({"delka_dat": len(data), "bloku": len(s.bloky), "texty": texty(data)})
         s._data = data  # type: ignore[attr-defined]
+
+    def cisty_signal(self, s: Soubor):
+        return cisty_pwm(s, b"\xff" * 4)          # 32 bitů 1 za blokem (jako v CDT)
 
     def zapis(self, s: Soubor, cil: Path) -> list[Path]:
         out = [pripona(cil, ".cdt")]

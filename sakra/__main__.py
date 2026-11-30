@@ -18,6 +18,10 @@ def _analyzuj(arg) -> int:
         kazeta.inventar.cislo = arg.inv
     if arg.platforma:
         kazeta.platforma = arg.platforma
+    if arg.ekvalizace:
+        kazeta.ekvalizace.rezim = "doporucena"
+        if arg.sit:
+            kazeta.ekvalizace.sit_hz = float(arg.sit)
     nahravky: dict[int, Path] = {}
     for i, c in enumerate(arg.nahravky, 1):
         n = cislo_strany(c, i)
@@ -38,7 +42,8 @@ def _analyzuj(arg) -> int:
             print(f"  {cas_text(z.cas_od)}–{cas_text(z.cas_do)}  {z.platforma or '?':28.28} {z.nazev:24.24} "
                   f"{z.typ_bloku:8.8} {stav:12} {tech}")
     if arg.vystup:
-        d = exportuj(kazeta, Path(arg.vystup), vysledky, prubeh=prubeh, kopirovat_zdroj=not arg.bez_zdroje)
+        d = exportuj(kazeta, Path(arg.vystup), vysledky, prubeh=prubeh, kopirovat_zdroj=not arg.bez_zdroje,
+                     cisty_wav=arg.clean_wav)
         print(file=sys.stderr)
         print(f"\nBalíček: {d}")
     if arg.projekt:
@@ -63,9 +68,15 @@ def main(argv=None) -> int:
                    help="pro jaký počítač kazeta je – zkusí se jen jeho dekodéry (rychlejší); "
                         "jinak automaticky. "
                         "Možnosti: " + ", ".join(POCITACE))
+    a.add_argument("--ekvalizace", action="store_true",
+                   help="před analýzou upravit signál doporučenou ekvalizací pro platformu (ořez nepotřebných "
+                        "frekvencí, potlačení brumu sítě)")
+    a.add_argument("--sit", choices=("50", "60"), help="kmitočet sítě pro potlačení brumu (výchozí 50 Hz)")
     a.add_argument("--excel", help="načíst metadata z tabulky podle vzoru")
     a.add_argument("--vystup", help="složka, kam vytvořit archivní balíček")
-    a.add_argument("--bez-zdroje", action="store_true", help="do balíčku nekopírovat celou nahrávku")
+    a.add_argument("--bez-zdroje", action="store_true", help="do balíčku nekopírovat původní nahrávky stran")
+    a.add_argument("--clean-wav", action="store_true",
+                   help="ke každému programu přidat čistý signál (Clean WAV, mono 22,05 kHz)")
     a.add_argument("--projekt", help="uložit projekt .sakra")
     g = sub.add_parser("gui", help="otevřít aplikaci (výchozí)")
     g.add_argument("soubor", nargs="?", help="projekt .sakra nebo nahrávka")

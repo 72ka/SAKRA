@@ -93,6 +93,7 @@ class SharpMZ(Platforma):
     id = "sharp-mz"
     pocitac = "Sharp MZ-700/800"
     varianta = ""
+    pasmo = (200, 10000)       # doporučená ekvalizace (ořez pod, nad v Hz): periody 520/960 µs: 1–1,9 kHz
     barva = "#5B9BD5"
     pripona = "mzf"
     poradi = 55
@@ -140,6 +141,30 @@ class SharpMZ(Platforma):
         data = dat.data if dat else b""
         s.info.update({"delka_dat": len(data), "texty": texty(data)})
         s._data = data  # type: ignore[attr-defined]
+
+    def cisty_signal(self, s: Soubor):
+        """Jako MAME mz_cas: mezera 22 000 (tělo 11 000) krátkých period, značka, blok se součtem, dlouhý,
+        256 krátkých, kopie bloku, dlouhý. Krátká perioda 240 + 278 µs, dlouhá 464 + 494 µs."""
+        from ..jadro.cisty import Signal, uvod
+        K, D = [240.0, 278.0], [464.0, 494.0]
+
+        def bajty(bb: bytes) -> list[float]:
+            out: list[float] = []
+            for x in bb:
+                out += D
+                for q in range(7, -1, -1):
+                    out += D if (x >> q) & 1 else K
+            return out
+
+        sig = Signal()
+        for b in s.bloky:
+            hl = b.typ == "hlavička"
+            sc = _soucet(b.data)
+            tel = bajty(b.data + bytes([sc >> 8, sc & 0xFF]))
+            znacka = 40 if hl else 20
+            sig.pulzy(K * (22000 if hl else 11000) + D * znacka + K * znacka + D + tel + D + K * 256 + tel + D)
+            sig.ticho(1_000_000)
+        return uvod(sig)
 
     def zapis(self, s: Soubor, cil: Path) -> list[Path]:
         out = pripona(cil, ".mzf")

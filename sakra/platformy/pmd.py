@@ -178,6 +178,7 @@ class PMD85(Platforma):
     id = "pmd85"
     pocitac = "PMD 85"
     varianta = ""
+    pasmo = (200, 10000)       # doporučená ekvalizace (ořez pod, nad v Hz): Manchester 1200 Bd: 1,2–2,4 kHz
     barva = "#C9A227"
     pripona = "ptp"
     poradi = 30
@@ -302,6 +303,7 @@ class Mato(Platforma):
     id = "mato"
     pocitac = "Maťo"
     varianta = ""
+    pasmo = (100, 6000)       # doporučená ekvalizace (ořez pod, nad v Hz): perioda 0,8–1,5 ms: 0,65–1,25 kHz
     barva = "#B88A1E"
     pripona = "ptp"
     poradi = 31
@@ -364,6 +366,25 @@ class Mato(Platforma):
         s.info.update({"cislo_souboru": h[1], "adresa": h[3] | h[4] << 8, "delka_dat": delka + 1,
                        "texty": texty(data)})
         s._data = data  # type: ignore[attr-defined]
+
+    def cisty_signal(self, s: Soubor):
+        """Perioda 833 µs = 0, 1667 µs = 1; bajt = 1 + 8 bitů od LSB, klid = 0. Úvod 20× 55h, hlavička,
+        tělo (první bajt na pásce posunutý o bit vlevo)."""
+        from ..jadro.cisty import Signal, uvod
+        hl = s.bloky[0].data
+        telo = bytearray(s.bloky[1].data if len(s.bloky) > 1 else b"")
+        if telo:
+            telo[0] = (telo[0] << 1) & 0xFF
+        bity = [0] * 300
+        for x in bytes([0x55] * 20) + hl:
+            bity += [1] + [(x >> q) & 1 for q in range(8)]
+        bity += [0] * 50
+        for x in telo:
+            bity += [1] + [(x >> q) & 1 for q in range(8)]
+        bity += [0] * 50
+        sig = Signal()
+        sig.pulzy([x for b in bity for x in ((833.0, 833.0) if b else (416.5, 416.5))])
+        return uvod(sig)
 
     def zapis(self, s: Soubor, cil: Path) -> list[Path]:
         """PTP jako matowav2ptp: hlavička PMD 85 (63 B) + tělo."""

@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+uv.lock
+
+# sestavení (PyInstaller, Inno Setup)
+build/
+dist/
+
+# nahrávky a testovací data (velké, do repozitáře nepatří)
+*.wav
+*.flac
+skills/testdata/
+testdata/
+
+# výstupy převodníků a archivní balíčky
+*.ptp
+*.csw
+*.tzx
+*.tap
+*.log
+
+# systém a editory
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

@@ -12,6 +12,7 @@ ROM ViLi
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import numpy as np
@@ -81,10 +82,11 @@ def oprav_z_kopii(soubory: list[tuple[int, Soubor]], dokonci) -> None:
 # =====================================================================  ROM Tesla (MIKOS)
 
 TESLA_T_US = 204.0
+SKUPINA_MEZERA_S = 0.5     # úseky s kratší mezerou patří k jednomu záznamu (slabý signál se rozpadá)
 DELKA = 275
 TYPY = {0x01: "hlavička", 0x42: "data", 0x04: "konec",
-        0x3A: "název kazety", 0x41: "text", 0x0A: "text", 0x00: "text", 0x0B: "data"}
-KODY_SAPI = {0x3A, 0x41, 0x0A, 0x00, 0x0B}
+        0x3A: "název kazety", 0x41: "text", 0x0A: "text", 0x00: "text", 0x0B: "data", 0x44: "konec"}
+KODY_SAPI = {0x3A, 0x41, 0x0A, 0x00, 0x0B, 0x44}      # 44h = poslední blok textu (SAPI-1, kazeta HH09588)
 
 
 def sapi_nazev(data: bytes) -> str:
@@ -96,6 +98,17 @@ def sapi_nazev(data: bytes) -> str:
             b &= 0xBF
         out.append(" " if b == 64 else chr(b))
     return "".join(out).strip()
+
+
+def sapi_hlavicka(data: bytes) -> tuple[str, str]:
+    """Hlavička SAPI-1 (kód 01h): jméno a za ním po dvou a více mezerách popis nebo datum,
+    např. „ZAVADEC.ASM  ZAVEDENI PRG.BAS Z EPROM“, „CHLADIC 1     20.4.1990“. Vrací (jméno, popis)."""
+    text = "".join(chr(c) if 32 <= c < 127 else " " for c in data[4:79].split(b"\0")[0]).strip()
+    jmeno_, _, popis = text.partition("  ")
+    m = None if popis else re.match(r"(.+?)\s+(\d{1,2}\.\d{1,2}\.\d{2,4})$", jmeno_)
+    if m:                                  # „TRANSFORM-1 20.4.1990“: datum za jednou mezerou
+        jmeno_, popis = m.group(1), m.group(2)
+    return jmeno_.strip(), popis.strip()
 
 
 def je_sapi(s: Soubor) -> bool:
@@ -177,9 +190,10 @@ def _sestav_blok(useky: list[list[int]]):
 
 
 def _blok_z_bajtu(o: list, poznamka: str, t0: float, t1: float, hrany) -> Blok:
-    chybne = [i for i, v in enumerate(o) if v is None]
+    # dva bajty za součtem (Ondra 10 10, SAPI-1 10 00) součet nekryje a do dat nepatří – nekontrolují se
+    chybne = [i for i, v in enumerate(o) if v is None and i < 273]
     data = bytes(0 if v is None else v for v in o)
-    ok = not chybne and data[:3] == b"\x10\x10\x10" and data[273:] == b"\x10\x10" and soucet_tesla(data) == data[272]
+    ok = not chybne and data[:3] == b"\x10\x10\x10" and soucet_tesla(data) == data[272]
     znamy = lambda a, b: all(i not in chybne for i in range(a, b))  # noqa: E731
     typ = TYPY.get(data[3], f"{data[3]:02X}") if znamy(3, 4) else "?"
     cislo = data[270] if znamy(270, 271) else None
@@ -235,6 +249,7 @@ class OndraTesla(Platforma):
     id = "ondra-tesla"
     pocitac = POCITAC
     varianta = "Tesla ROM"
+    pasmo = (300, 10000)       # doporučená ekvalizace (ořez pod, nad v Hz): Manchester, půlbit 204 µs: 1,2–2,5 kHz
     barva = "#59C27A"
     pripona = "csw"
     poradi = 10
@@ -246,14 +261,64 @@ class OndraTesla(Platforma):
         bloky: list[Blok] = []
         for u in useky:
             bloky += bloky_tesla(ktx.pulzy, u.i0, u.i1)
+        # souvislé skupiny úseků (slabý signál se rozpadá na kousky s krátkými mezerami): kde zůstal vadný
+        # blok nebo správné bloky nepokrývají skoro celou skupinu, přečte se skupina znovu
+        skupiny: list[list[Usek]] = []
+        for u in sorted(useky, key=lambda x: x.zacatek):
+            if skupiny and u.zacatek - skupiny[-1][-1].konec < SKUPINA_MEZERA_S:
+                skupiny[-1].append(u)
+            else:
+                skupiny.append([u])
+        for g in skupiny:
+            zac, kon = g[0].zacatek, g[-1].konec
+            ve_skupine = [b for b in bloky if zac - 0.1 <= b.zacatek and b.konec <= kon + 0.1]
+            kryto = sum(b.konec - b.zacatek for b in ve_skupine if b.ok)
+            if any(not b.ok for b in ve_skupine) or (kon - zac > 1.5 and kryto < 0.7 * (kon - zac)):
+                nove = self._s_plovoucim_stredem(ktx, zac, kon, g[0].i0, g[-1].i1, ve_skupine)
+                bloky = [b for b in bloky if not any(b is x for x in ve_skupine)] + nove
+        bloky.sort(key=lambda b: b.zacatek)
         rychlosti = [getattr(b, "info_rychlost", 1.0) for b in bloky]
         for i, b in enumerate(bloky):
             if not b.ok:
                 bloky[i] = self._precti_znovu(ktx, b)
         soubory = self._soubory(bloky)
+        # strana převážně ze SAPI-1: i nejednoznačné soubory (hlavička bez jména, útržek) jsou SAPI-1
+        sapi = [s for s in soubory if s.platforma == Sapi1.id]
+        if len(sapi) * 2 > len(soubory):
+            for s in soubory:
+                if s.platforma != Sapi1.id and not s.info.get("basic"):
+                    Sapi1.dokonci_sapi(s)
         for s in soubory:
             s.info["rychlost"] = round(float(np.median(rychlosti)), 3) if rychlosti else 1.0
         return soubory
+
+    def _s_plovoucim_stredem(self, ktx: Kontext, zac: float, kon: float, i0: int, i1: int,
+                             bloky: list[Blok]) -> list[Blok]:
+        """Úsek s vadnými bloky se přečte znovu s odečteným plovoucím středem (okno 2 půlbity): nesymetrický
+        signál (stejnosměrná složka „plave“) ztrácí v hysterezi krátké zkreslené pulzy a dekodér pak
+        sklouzne z rámců – blok je vadný, nebo se nenajde vůbec. Převezmou se správné bloky z nového čtení:
+        místo vadného na stejném místě, i bloky, které první čtení nenašlo."""
+        p2 = ktx.precti_znovu(zac - 0.05, kon + 0.05, 0.05, stred_us=2 * TESLA_T_US)
+        if len(p2.hrany) < 100:
+            return bloky
+        out = list(bloky)
+        for nb in bloky_tesla(p2, 0, len(p2.hrany) - 1):
+            if not nb.ok:
+                continue
+            # totéž místo: překryv aspoň polovina kratšího (vadný útržek prvního čtení bývá kratší)
+            stejne = [i for i, b in enumerate(out) if min(b.konec, nb.konec) - max(b.zacatek, nb.zacatek)
+                      > 0.5 * min(nb.konec - nb.zacatek, b.konec - b.zacatek)]
+            if any(out[i].ok for i in stejne):
+                continue
+            nb.oprava = "opakované čtení (plovoucí střed)"
+            nb.hrany = (i0, i1)
+            if stejne:
+                out[stejne[0]] = nb
+                for i in sorted(stejne[1:], reverse=True):
+                    del out[i]
+            else:
+                out.append(nb)
+        return sorted(out, key=lambda b: b.zacatek)
 
     def _precti_znovu(self, ktx: Kontext, b: Blok) -> Blok:
         for rel in (0.08, 0.25, 0.05, 0.35, 0.12):
@@ -351,6 +416,7 @@ class Sapi1(Platforma):
     id = "sapi1-mikos"
     pocitac = "SAPI-1"
     varianta = "MIKOS"
+    pasmo = (300, 10000)       # doporučená ekvalizace (ořez pod, nad v Hz): Manchester, půlbit 204 µs: 1,2–2,5 kHz
     barva = "#8FB339"
     pripona = "csw"
     poradi = 12
@@ -375,7 +441,8 @@ class Sapi1(Platforma):
             s.info.update({"bloku": 1, "cislo_souboru": kazeta.data[271]})
             s._data = b""  # type: ignore[attr-defined]
             return
-        s.nazev = sapi_nazev(hl.data[4:79]) if hl else (s.nazev_bloku or "(bez jména)")
+        jm, popis = sapi_hlavicka(hl.data) if hl else ("", "")
+        s.nazev = jm or s.nazev_bloku or "(bez jména)"
         textovy = None
         data = bytearray()
         for b in bl:
@@ -386,7 +453,9 @@ class Sapi1(Platforma):
             if k in (0x41, 0x0A, 0x00):
                 textovy = True if textovy is None else textovy
                 d = d.split(b"\x1a")[0]
-            elif k == 0x04:                      # poslední blok se ořízne na 1Ah vždy (jako sapi2wav)
+            elif k in (0x04, 0x44):              # poslední blok se ořízne na 1Ah vždy (jako sapi2wav)
+                if k == 0x44:
+                    textovy = True if textovy is None else textovy
                 d = d.split(b"\x1a")[0]
             elif k in (0x42, 0x0B) and textovy is None:
                 textovy = False
@@ -394,13 +463,15 @@ class Sapi1(Platforma):
         cisla = [b.cislo for b in bl if b.cislo is not None]
         posledni = next((b.cislo for b in bl if b.typ == "konec" and b.cislo), None)
         horni = posledni or (max(cisla) if cisla else 0)
-        s.chybi = [n for n in range(1, horni + 1) if n not in cisla]
+        # čísla bloků pokračují přes soubory jednoho ukládání (2. soubor začíná třeba blokem 18)
+        prvni_cislo = hl.cislo if hl is not None and hl.cislo else 1
+        s.chybi = [n for n in range(prvni_cislo, horni + 1) if n not in cisla]
         s.kompletni = bool(hl) and posledni is not None and not s.chybi
         s.typ_bloku = "Text (ASCII)" if textovy else "Binární"
         if textovy:
             data = bytearray(bytes(data).replace(b"\x0c", b"").rstrip(b"\x1a\x03"))
-        if hl:
-            s.info["poznamka"] = sapi_nazev(hl.data[15:79])
+        if popis:
+            s.info["poznamka"] = popis
         s.info.update({"delka_dat": len(data), "bloku": len(s.bloky), "cislo_souboru": bl[0].data[271],
                        "texty": texty(bytes(data))})
         s._data = bytes(data)  # type: ignore[attr-defined]
@@ -505,6 +576,7 @@ class OndraViLi(Platforma):
     id = "ondra-vili"
     pocitac = POCITAC
     varianta = "ViLi ROM"
+    pasmo = (300, 10000)       # doporučená ekvalizace (ořez pod, nad v Hz): Manchester, půlbit 218 µs: 1,1–2,3 kHz
     barva = "#3FA66A"
     pripona = "tap"
     poradi = 11
@@ -558,6 +630,19 @@ class OndraViLi(Platforma):
 
     def sluc_kopie(self, soubory: list[tuple[int, Soubor]]) -> None:
         pass  # záznamy ViLi nenesou jméno v datovém bloku; opravy z kopie zatím jen u ROM Tesla
+
+    def cisty_signal(self, s: Soubor):
+        """Bifáze, půlbit 218 µs: úvod 768 bitů 1, bit 0, bajty (doplněk prvního bitu + 8 bitů od LSB),
+        koncový bajt 00h, mezi záznamy 0,3 s ticha."""
+        from ..jadro.cisty import Signal, uvod
+        sig = Signal()
+        for b in s.bloky:
+            bity = [1] * 768 + [0]
+            for x in b.data + b"\x00":
+                bity += [1 - (x & 1)] + [(x >> q) & 1 for q in range(8)]
+            sig.pulbity([v for bit in bity for v in (bit, bit ^ 1)], VILI_T_US)
+            sig.ticho(300_000)
+        return uvod(sig)
 
     def zapis(self, s: Soubor, cil: Path) -> list[Path]:
         tap = bytearray()

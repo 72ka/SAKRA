@@ -27,16 +27,24 @@ MIN_BAJTU = 4
 MAX_VYPADEK_S = 0.3         # kratší mezera v signálu je výpadek uvnitř záznamu
 
 
+def _stred(x: np.ndarray) -> float:
+    """Průměr hodnot kolem mediánu (±25 %): medián sám je u nahrávek s nízkým vzorkováním (půlvlna
+    4–5 vzorků) posunutý ke kvantovací úrovni, které je víc, a délka dlouhé řady bitů pak nesedí."""
+    m = float(np.median(x))
+    blizke = x[(x > 0.75 * m) & (x < 1.25 * m)]
+    return float(blizke.mean()) if len(blizke) else m
+
+
 def bity_kcs(r: np.ndarray) -> tuple[str, np.ndarray, float]:
     """Půlvlny (µs) -> bity podle doby úseků stejného kmitočtu. Vrací (bity, čas začátku bitu v µs od
     začátku úseku, délka bitu µs). Doba místo počtu půlvln: přechodové půlvlny mezi kmitočty nevadí."""
     kratke = r[(r > 0.5 * PUL_1) & (r < 1.4 * PUL_1)]
-    s = float(np.median(kratke)) if len(kratke) > 50 else PUL_1           # skutečná rychlost pásky
+    s = _stred(kratke) if len(kratke) > 50 else PUL_1                     # skutečná rychlost pásky
     trida = (r < 1.5 * s).astype(np.int8)                                  # 1 = 2400 Hz, 0 = 1200 Hz
     dlouhe = r[(r >= 1.5 * s) & (r < 3 * s)]
     # délka bitu zvlášť pro každý kmitočet (1200 Hz na pásce nebývá přesně polovina 2400 Hz)
     T1 = BIT_PULVLN * s
-    T0 = BIT_PULVLN / 2 * float(np.median(dlouhe)) if len(dlouhe) > 50 else T1
+    T0 = BIT_PULVLN / 2 * _stred(dlouhe) if len(dlouhe) > 50 else T1
     hrany = np.flatnonzero(np.diff(trida)) + 1
     zac = np.concatenate(([0], hrany))
     kon = np.concatenate((hrany, [len(r)]))
@@ -112,6 +120,7 @@ class SMS(Platforma):
     id = "sms-vuvt"
     pocitac = "ŠMS VÚVT"
     varianta = ""
+    pasmo = (300, 10000)       # doporučená ekvalizace (ořez pod, nad v Hz): Kansas City 1200/2400 Hz
     barva = "#B07CC6"
     pripona = "bin"
     poradi = 44                  # před MSX (stejné kmitočty, jiná rychlost)
@@ -166,6 +175,17 @@ class SMS(Platforma):
                        "poznamka": "Adresa ukládání a spuštění není na pásce – bývá namluvená před záznamem."})
         if s.overeno:
             s.info["kopie"] = "shodná kopie na pásce"
+
+    def cisty_signal(self, s: Soubor):
+        """Kansas City 300 Bd: referenční hvizd 1,5 s (2400 Hz), bajty se 3 stop bity, 0,2 s hvizdu na konci."""
+        from ..jadro.cisty import Signal, fsk_bity, uart_bity, uvod
+        sig = Signal()
+        bity = [1] * 450 + uart_bity(s.bloky[0].data, STOP_BITU) + [1] * 60
+        fsk_bity(sig, bity, 2 * PUL_1, BIT_PULVLN // 2, PUL_1, BIT_PULVLN)
+        return uvod(sig)
+
+    def jen_wav(self, s: Soubor) -> bool:
+        return True                 # formát pro emulátor neexistuje – BIN jsou jen data
 
     def zapis(self, s: Soubor, cil: Path) -> list[Path]:
         out = pripona(cil, ".bin")

@@ -104,6 +104,7 @@ class Atari(Platforma):
     id = "atari-rom"
     pocitac = "Atari 8bit"
     varianta = ""
+    pasmo = (500, 16000)       # doporučená ekvalizace (ořez pod, nad v Hz): FSK 3995/5327 Hz
     barva = "#D35F8D"
     pripona = "cas"
     poradi = 48
@@ -179,6 +180,30 @@ class Atari(Platforma):
         s.nazev = s.nazev_bloku or (txt[0][:24] if txt else "(bez jména)")
         s.info.update({"delka_dat": len(d), "zaznamu": len(s.bloky), "texty": txt})
         s._data = d  # type: ignore[attr-defined]
+
+    def cisty_signal(self, s: Soubor):
+        """Spojitá FSK 600 Bd (značka 5327 Hz, mezera 3995 Hz): úvodní tón 20 s (jako CAS), mezi záznamy
+        značka podle původní mezery (0,25–3 s)."""
+        from ..jadro.cisty import Signal, uart_bity, uvod
+        tb = 1e6 / BAUD
+        bity: list[int] = []
+        predchozi = None
+        for b in s.bloky:
+            mezera = 20.0 if predchozi is None else min(3.0, max(0.25, b.zacatek - predchozi))
+            bity += [1] * int(mezera * BAUD) + uart_bity(b.data, 1)
+            predchozi = b.zacatek + len(b.data) * 10 / BAUD
+        bity += [1] * int(0.25 * BAUD)
+        # půlvlny se spojitou fází: kmitočet podle bitu, do kterého půlvlna začíná
+        pul = {1: 1e6 / 5327 / 2, 0: 1e6 / 3995 / 2}
+        d: list[float] = []
+        t, konec = 0.0, len(bity) * tb
+        while t < konec:
+            x = pul[bity[min(int(t / tb), len(bity) - 1)]]
+            d.append(x)
+            t += x
+        sig = Signal()
+        sig.pulzy(d)
+        return uvod(sig)
 
     def zapis(self, s: Soubor, cil: Path) -> list[Path]:
         if not hasattr(s, "_data"):

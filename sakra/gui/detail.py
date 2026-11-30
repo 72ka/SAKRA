@@ -31,8 +31,10 @@ POPISY = {  # klíč v Soubor.info -> (popisek, převod hodnoty)
     "poznamka": (tr("Poznámka"), str),
     "kopie": (tr("Kopie na pásce"), str),
     "rychlost_bd": (tr("Rychlost"), lambda v: f"{v} Bd"),
+    "zavadec": (tr("Zavaděč"), tr_data),
+    "jmeno_souboru": (tr("Jméno souboru"), str),
 }
-SKRYT = {"texty", "basic", "casti", "casovani", "turbo"}
+SKRYT = {"texty", "basic", "casti", "casovani", "turbo", "bez_zavadece", "text", "format"}
 
 
 
@@ -140,14 +142,14 @@ class Detail(QWidget):
                 casti.append(
                     tr(
                         "<p><b style='color:#8A93A3'>♪ žádná data</b> – šum, řeč nebo hudba. Do balíčku se "
-                        "uloží jen jako výřez WAV.</p>"
+                        "zvlášť neukládá – zůstává v původní nahrávce.</p>"
                     )
                 )
             else:
                 casti.append(
                     tr(
-                        "<p>Úsek se nepodařilo přiřadit žádné platformě. Do balíčku se uloží jako přesný "
-                        "záznam pulzů (CSW) a výřez WAV. Platformu, nebo „žádná data“, jde určit ve sloupci "
+                        "<p>Úsek se nepodařilo přiřadit žádné platformě. Do balíčku se zvlášť neukládá – "
+                        "zůstává v původní nahrávce. Platformu, nebo „žádná data“, jde určit ve sloupci "
                         "Platforma.</p>"
                     )
                 )
@@ -162,7 +164,7 @@ class Detail(QWidget):
             )
         )
         radky = [(tr("Název v bloku"), s.nazev_bloku), (tr("Typ bloku"), tr_data(s.typ_bloku)),
-                 (tr("Výstupní formát"), pl.pripona.upper() if pl else "")]
+                 (tr("Výstupní formát"), s.info.get("format") or (pl.pripona.upper() if pl else ""))]
         for k, v in s.info.items():
             if k in SKRYT or v in (None, ""):
                 continue

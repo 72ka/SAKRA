@@ -230,6 +230,27 @@ def main() -> None:
     x, rate = zvuk(TESTDATA / "HH09613 (se šroubky).wav", 60)
     ladeni(x, rate, "HH09613", "ladeni_mono")
 
+    # ---------------------------------------------------------------- dálkové ovládání magnetofonu (simulátor)
+    from sakra.jadro import magnetofon as mgf
+    slozka = str(Path.home() / ("Nahravky" if arg.jazyk == "cs" else "Recordings"))
+    dn = DialogNahravani("HH08518", slozka, zdroj=lambda *a: None,
+                         porty=[("COM5", "COM5 – Raspberry Pi Pico (SAKRA-MGF)")],
+                         otevri_mgf=lambda p: mgf.Magnetofon(mgf.SimulovanyMagnetofon(poloha_m=12.0)))
+    dn.slozka.setText(slozka)
+    dn.vstup.setItemText(0, "Line-in (USB zvuková karta)" if arg.jazyk == "cs" else "Line-in (USB sound card)")
+    dn.skupina_mgf.setChecked(True)
+    dn.pripojit.setChecked(True)
+    dn.resize(620, dn.sizeHint().height())
+    dn.show()
+    cekej(lambda: dn.mgf.id != "")
+    dn.mgf.posli("PLAY")
+    konec = time.time() + 1.5
+    cekej(lambda: time.time() > konec)
+    uloz(dn.skupina_mgf, "magnetofon")
+    dn.pripojit.setChecked(False)
+    dn.skupina_mgf.setChecked(False)
+    dn.close()
+
     # ---------------------------------------------------------------- stereo: obě stopy (HH09529, posun −114 µs)
     o = HlavniOkno()
     o.pouzij_vzhled(n)

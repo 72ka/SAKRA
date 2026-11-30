@@ -19,7 +19,7 @@ from PyInstaller.utils.hooks import collect_data_files, copy_metadata
 def licence_knihoven():
     """Metadata (.dist-info) použitých knihoven – jsou v nich jejich licenční texty (LGPL, BSD, MIT…)."""
     out = []
-    for balik in ("PySide6_Essentials", "shiboken6", "numpy", "soundfile", "sounddevice", "pycparser", "cffi",
+    for balik in ("PySide6_Essentials", "shiboken6", "numpy", "soundfile", "sounddevice", "pyserial", "pycparser", "cffi",
                   "opencv-python-headless",
                   "openpyxl", "et_xmlfile", "zx",
                   "py7zr", "pyzstd", "pybcj", "pyppmd", "inflate64", "multivolumefile", "brotli", "pycryptodomex",
@@ -48,7 +48,7 @@ LICENCE += [(str(p), "licence-knihoven") for p in sorted((KOREN / "licence-kniho
 # emulátor ZX Spectra (snímky obrazovky) běží bez okna – SDL (okno, zvuk) se nebalí
 a = Analysis([str(KOREN / "instalator" / "spust.py")], pathex=[str(KOREN)], excludes=NEPOUZITE + ["sdl2"],
              hiddenimports=["openpyxl.cell._writer", "zx._spectrum", "zx._file", "py7zr", "sounddevice",
-                            "_sounddevice"] + KAMERA,
+                            "_sounddevice", "serial", "serial.tools.list_ports"] + KAMERA,
              datas=collect_data_files("zx", includes=["roms/*"])
              + collect_data_files("_sounddevice_data")      # PortAudio (Windows, macOS)
              + [(str(KOREN / "sakra" / "dokumenty" / "SAKRA-navod.pdf"), "sakra/dokumenty"),

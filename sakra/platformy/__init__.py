@@ -29,9 +29,19 @@ RUCNI = ["IQ 151", "PMD 85", "Maťo", "SAPI-1", "PMI-80", "ŠMS VÚVT", "POTAS",
 POCITACE: list[str] = list(dict.fromkeys(p.pocitac for p in VSECHNY))
 
 
+# moduly, které samy nedekódují – jejich soubory najde jiný modul se stejným záznamem a přeřadí je
+DEKODUJE = {"sapi1-mikos": "ondra-tesla", "acorn": "msx", "atari-t2k": "zx-turbo", "cpc": "zx-turbo"}
+
+
 def dekodery(pocitac: str = "") -> list[Platforma]:
-    """Dekodéry pro daný počítač (všechny jeho varianty, např. ZX standard i turbo); prázdný = všechny."""
-    return [p for p in VSECHNY if not pocitac or p.pocitac == pocitac] or VSECHNY
+    """Dekodéry pro daný počítač (všechny jeho varianty, např. ZX standard i turbo); prázdný = všechny.
+    Patří k počítači modul, který sám nedekóduje (SAPI-1, Acorn, Atari Turbo 2000, CPC), přidá se ten,
+    který jeho záznam čte (Ondra Tesla, MSX, ZX turbo)."""
+    if not pocitac:
+        return VSECHNY
+    vybrane = [p for p in VSECHNY if p.pocitac == pocitac]
+    ids = {p.id for p in vybrane} | {DEKODUJE[p.id] for p in vybrane if p.id in DEKODUJE}
+    return [p for p in VSECHNY if p.id in ids] or VSECHNY
 
 
 def podle_id(id_: str) -> Platforma | None:

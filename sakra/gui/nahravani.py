@@ -4,6 +4,8 @@ Soubor se pojmenuje podle zvyklosti archivu „<inventární číslo> (<strana>)
 stranu i číslo kazety. Úroveň se dá nastavit předem (Sledovat úroveň), přebuzení se hlásí červeně.
 Ladění hlavy (azimut): histogram délek pulzů, rozptyl hlavní špičky a posun kanálů L/R z posledního
 půl sekundy přehrávaného záznamu (viz jadro/ladeni.py).
+Dálkové ovládání magnetofonu (převodník SAKRA-MGF, jadro/magnetofon.py): tlačítka mechaniky, stav
+a pulzy cívky; „celá strana automaticky“ převine na začátek, nahraje a na konci pásky zastaví.
 """
 from __future__ import annotations
 
@@ -13,12 +15,13 @@ import numpy as np
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import (QComboBox, QDialog, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QMessageBox, QProgressBar, QPushButton, QSpinBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout,
+                               QLabel, QLineEdit, QMessageBox, QProgressBar, QPushButton, QSpinBox, QStyle,
+                               QVBoxLayout, QWidget)
 
 from .. import nastaveni
-from ..i18n import jazyk, tr
-from ..jadro import ladeni, zaznam
+from ..i18n import jazyk, tr, tr_data
+from ..jadro import ladeni, magnetofon, zaznam
 from ..jadro.model import cas_text
 
 
@@ -133,7 +136,9 @@ class LadeniHlavy(QWidget):
 
 
 class DialogNahravani(QDialog):
-    def __init__(self, inv: str = "", slozka: str = "", parent=None, zdroj=None):
+    def __init__(self, inv: str = "", slozka: str = "", parent=None, zdroj=None, porty=None, otevri_mgf=None,
+                 volby_automatu=None):
+        """Testy: `zdroj` zvuku, `porty` [(port, popis)], `otevri_mgf(port)` -> Magnetofon, `volby_automatu` dict."""
         super().__init__(parent)
         self.setWindowTitle(tr("Nahrát z magnetofonu"))
         self.setMinimumWidth(560)
@@ -141,6 +146,10 @@ class DialogNahravani(QDialog):
         self._zdroj = zdroj                    # (testy) náhradní zdroj zvuku
         self.nahravac: zaznam.Nahravac | None = None
         self.hotove: list[Path] = []           # nahrané strany
+        self.mgf: magnetofon.Magnetofon | None = None
+        self.automat: magnetofon.AutomatStrany | None = None
+        self._otevri_mgf = otevri_mgf or magnetofon.Magnetofon.otevri
+        self._volby_automatu = volby_automatu or {}
         lay = QVBoxLayout(self)
         popis = QLabel(tr("Nahrávka strany kazety ze zvukového vstupu (line-in). Nejdřív nastavte úroveň "
                           "(Sledovat úroveň – špičky do žluté, nikdy do červené), pak spusťte Nahrávat a "
@@ -189,6 +198,7 @@ class DialogNahravani(QDialog):
         self.soubor.setStyleSheet("color:#8A93A3")
         f.addRow("", self.soubor)
         lay.addLayout(f)
+        lay.addWidget(self._ovladani_ui(porty))
         self.meraky = [Merak(), Merak()]
         for m in self.meraky:
             lay.addWidget(m)
@@ -233,6 +243,153 @@ class DialogNahravani(QDialog):
                                  "pulseaudio-utils / alsa-utils.</span>"))
             for b in (self.sledovat, self.nahravat):
                 b.setEnabled(False)
+
+    # ---- dálkové ovládání magnetofonu ----
+    def _ovladani_ui(self, porty) -> QGroupBox:
+        g = QGroupBox(tr("Dálkové ovládání magnetofonu"))
+        g.setCheckable(True)
+        g.setChecked(bool(self.nastaveni.value("magnetofon/zapnuto", False, bool)))
+        g.setToolTip(tr("Převodník SAKRA-MGF na konektoru dálkového ovládání (např. Tascam 122 MKIII) – "
+                        "viz návod, kapitola Dálkové ovládání magnetofonu"))
+        vnejsi = QVBoxLayout(g)
+        self.obsah_mgf = QWidget()                 # vypnuté ovládání = sbalená skupina
+        vnejsi.addWidget(self.obsah_mgf)
+        lay = QVBoxLayout(self.obsah_mgf)
+        lay.setContentsMargins(0, 0, 0, 0)
+        r = QHBoxLayout()
+        self.port = QComboBox()
+        self._porty = porty
+        self._obnov_porty()
+        obnovit = QPushButton(tr("Obnovit"))
+        obnovit.clicked.connect(self._obnov_porty)
+        self.pripojit = QPushButton(tr("Připojit"))
+        self.pripojit.setCheckable(True)
+        self.pripojit.toggled.connect(self._pripoj)
+        r.addWidget(QLabel(tr("Port")))
+        r.addWidget(self.port, 1)
+        r.addWidget(obnovit)
+        r.addWidget(self.pripojit)
+        lay.addLayout(r)
+        r = QHBoxLayout()
+        self.tlacitka_mgf = {}
+        ik = QStyle.StandardPixmap
+        for prikaz, ikona, tip in (("RTZ", ik.SP_MediaSkipBackward, tr("Na začátek (počítadlo 00 00)")),
+                                   ("REW", ik.SP_MediaSeekBackward, tr("Převíjet zpět")),
+                                   ("PLAY", ik.SP_MediaPlay, tr("Přehrávat")), ("PAUSE", ik.SP_MediaPause, tr("Pauza")),
+                                   ("STOP", ik.SP_MediaStop, tr("Stop")), ("FF", ik.SP_MediaSeekForward, tr("Převíjet vpřed"))):
+            b = QPushButton(self.style().standardIcon(ikona), "")
+            b.setToolTip(tip)
+            b.setFixedWidth(44)
+            b.clicked.connect(lambda _=False, p=prikaz: self._posli(p))
+            r.addWidget(b)
+            self.tlacitka_mgf[prikaz] = b
+        self.stav_mgf = QLabel()
+        r.addWidget(self.stav_mgf, 1)
+        lay.addLayout(r)
+        self.auto = QCheckBox(tr("Celá strana automaticky"))
+        self.auto.setToolTip(tr("Nahrávat převine pásku na začátek, spustí nahrávání a přehrávání a na konci "
+                                "pásky obojí zastaví"))
+        self.auto.setChecked(bool(self.nastaveni.value("magnetofon/auto", True, bool)))
+        self.auto.toggled.connect(lambda z: self.nastaveni.setValue("magnetofon/auto", z))
+        lay.addWidget(self.auto)
+        g.toggled.connect(self._zapni_ovladani)
+        self.skupina_mgf = g
+        self.casovac_mgf = QTimer(self)
+        self.casovac_mgf.setInterval(100)
+        self.casovac_mgf.timeout.connect(self._tik_mgf)
+        self._zapni_ovladani(g.isChecked())
+        return g
+
+    def _obnov_porty(self):
+        aktualni = self.port.currentData() or self.nastaveni.value("magnetofon/port", "")
+        self.port.clear()
+        for port, popis in (self._porty if self._porty is not None else magnetofon.porty()):
+            self.port.addItem(popis, port)
+        self.port.addItem(tr("Simulátor (zkouška bez magnetofonu)"), magnetofon.SIMULATOR)
+        i = self.port.findData(aktualni)
+        self.port.setCurrentIndex(max(0, i))
+
+    def _zapni_ovladani(self, zapnuto: bool):
+        self.nastaveni.setValue("magnetofon/zapnuto", zapnuto)
+        self.obsah_mgf.setVisible(zapnuto)
+        if not zapnuto and self.pripojit.isChecked():
+            self.pripojit.setChecked(False)
+        self._obnov_tlacitka()
+
+    def _obnov_tlacitka(self):
+        spojeno = self.mgf is not None
+        for p, b in self.tlacitka_mgf.items():
+            b.setEnabled(spojeno and self.mgf.umi(p) and not (self.automat and self.automat.bezi))
+        self.port.setEnabled(not spojeno)
+        if not spojeno:
+            self.stav_mgf.setText(tr("nepřipojeno"))
+
+    def _pripoj(self, zapnout: bool):
+        if zapnout:
+            try:
+                self.mgf = self._otevri_mgf(self.port.currentData())
+            except ImportError:
+                QMessageBox.warning(self, "SAKRA", tr("Chybí knihovna pyserial (pip install pyserial)."))
+                self.mgf = None
+            except Exception as e:  # noqa: BLE001 – port obsazený, odpojený
+                QMessageBox.warning(self, "SAKRA", tr("Port nejde otevřít:\n{0}").format(e))
+                self.mgf = None
+            if self.mgf is None:
+                self.pripojit.blockSignals(True)
+                self.pripojit.setChecked(False)
+                self.pripojit.blockSignals(False)
+            else:
+                self.nastaveni.setValue("magnetofon/port", self.port.currentData())
+                self.casovac_mgf.start()
+        else:
+            if self.automat and self.automat.bezi:
+                self.automat.zrus()
+            self.casovac_mgf.stop()
+            if self.mgf:
+                self.mgf.zavri()
+            self.mgf = None
+        self.pripojit.setText(tr("Odpojit") if self.mgf else tr("Připojit"))
+        self._obnov_tlacitka()
+
+    def _posli(self, prikaz: str):
+        if self.mgf:
+            self.mgf.posli(prikaz)
+
+    def _tik_mgf(self):
+        m = self.mgf
+        if m is None:
+            return
+        s = m.stav
+        rezim = {"PLAY": tr("přehrává"), "RPLAY": tr("přehrává (zpět)"), "FF": tr("převíjí vpřed"),
+                 "REW": tr("převíjí zpět"), "PAUSE": tr("pauza"), "STOP": tr("stojí"), "REC": tr("NAHRÁVÁ NA KAZETU"),
+                 "PRECHOD": "…", "?": "?"}.get(s.rezim, s.rezim)
+        if m.chyba:
+            text = f"<span style='color:#E04848'>{m.chyba}</span>"
+        elif not m.id:
+            text = tr("čekám na převodník…")
+        else:
+            text = tr("{0} · pulzy cívky {1}").format(rezim, s.pulzy)
+        if self.automat is not None:
+            text += " · " + {"previjim": tr("převíjím na začátek"), "nuluj": tr("začátek pásky"),
+                             "nahravam": tr("spouštím"), "hraje": tr("nahrávám stranu"),
+                             "dobeh": tr("konec pásky"), "hotovo": tr("hotovo"), "chyba": tr("chyba"),
+                             "zruseno": tr("zrušeno"), "start": "…"}.get(self.automat.faze, self.automat.faze)
+            akce = self.automat.krok(self.nahravac.delka if self.nahravac and self.nahravac.cesta else None)
+            if akce == "nahravat":
+                if not self._spust(self.cesta()):
+                    self.automat.zrus()
+                    self._po_nahravani(None)
+            elif akce == "zastavit":
+                self._dokonci_nahravani()
+            elif akce == "chyba":
+                if self.nahravac and self.nahravac.cesta is not None:
+                    self._dokonci_nahravani()
+                else:
+                    self._po_nahravani(None)
+                QMessageBox.warning(self, "SAKRA", tr("Automatické nahrání strany se nepovedlo: {0}").format(
+                    tr_data(self.automat.zprava)))
+        self.stav_mgf.setText(text)
+        self._obnov_tlacitka()
 
     # ---- pomocné ----
     def cesta(self) -> Path:
@@ -292,16 +449,35 @@ class DialogNahravani(QDialog):
             self._zastav()
             self.stav.setText("")
 
+    def _dokonci_nahravani(self):
+        cesta = self._zastav()
+        if cesta and self.automat is not None and self.automat.model.koef is not None:
+            try:                                           # kalibrace polohy pro pozdější návrat na místo
+                self.automat.model.uloz(magnetofon.soubor_polohy(cesta), self.mgf.id if self.mgf else "")
+            except OSError:
+                pass
+        self._po_nahravani(cesta)
+
+    def _po_nahravani(self, cesta: Path | None):
+        self.nahravat.setText(tr("● Nahrávat"))
+        self.sledovat.setEnabled(True)
+        if cesta and cesta.exists():
+            self.hotove = [c for c in self.hotove if c != cesta] + [cesta]
+            self.otevrit.setEnabled(True)
+            self.stav.setText(tr("Uloženo: {0}. Můžete nahrát další stranu, nebo nahrávky otevřít.").format(cesta.name))
+            self.strana.setValue(min(9, self.strana.value() + 1))
+        self._formular(True)
+
     def _nahravani(self):
+        if self.automat is not None and self.automat.bezi:               # ■ Zastavit automat
+            self.automat.zrus()
+            if self.nahravac and self.nahravac.cesta is not None:
+                self._dokonci_nahravani()
+            else:
+                self._po_nahravani(None)
+            return
         if self.nahravac and self.nahravac.cesta is not None:          # ■ Zastavit
-            cesta = self._zastav()
-            self.nahravat.setText(tr("● Nahrávat"))
-            self.sledovat.setEnabled(True)
-            if cesta and cesta.exists():
-                self.hotove = [c for c in self.hotove if c != cesta] + [cesta]
-                self.otevrit.setEnabled(True)
-                self.stav.setText(tr("Uloženo: {0}. Můžete nahrát další stranu, nebo nahrávky otevřít.").format(cesta.name))
-                self.strana.setValue(min(9, self.strana.value() + 1))
+            self._dokonci_nahravani()
             return
         if not self.inv.text().strip():
             QMessageBox.information(self, "SAKRA", tr("Vyplňte inventární číslo – podle něj se soubor pojmenuje."))
@@ -315,6 +491,15 @@ class DialogNahravani(QDialog):
             self.sledovat.setChecked(False)
             self.sledovat.blockSignals(False)
             self._zastav()
+        if self.mgf is not None and self.auto.isChecked():               # celá strana s ovládáním magnetofonu
+            self._uloz_volby()
+            self.automat = magnetofon.AutomatStrany(self.mgf, **self._volby_automatu)
+            self.nahravat.setText(tr("■ Zastavit"))
+            self.sledovat.setEnabled(False)
+            self.otevrit.setEnabled(False)
+            self._formular(False)
+            return
+        self.automat = None
         if self._spust(cesta):
             self._uloz_volby()
             self.nahravat.setText(tr("■ Zastavit"))
@@ -349,9 +534,13 @@ class DialogNahravani(QDialog):
             self._nahravani() if n.cesta is not None else self._zastav()
 
     def done(self, r):
+        if self.automat is not None and self.automat.bezi and not self.nahravac:
+            self.automat.zrus()
         if self.nahravac:
             if self.nahravac.cesta is not None and QMessageBox.question(
                     self, "SAKRA", tr("Nahrávání běží. Zastavit a zavřít?")) != QMessageBox.StandardButton.Yes:
                 return
             self._zastav()
+        if self.mgf:
+            self.pripojit.setChecked(False)
         super().done(r)

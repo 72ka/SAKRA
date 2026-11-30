@@ -170,6 +170,7 @@ class Nahravani(unittest.TestCase):
         self.assertTrue(d.otevrit.isEnabled())
         o = HlavniOkno()
         o.show()
+        o.prepni_rezim("stul")                               # v průvodci se nahrávka jen přidá do kroku 1
         o.otevri_nahravky([str(c) for c in d.hotove])
         konec = time.time() + 60
         while o.ukol and o.ukol.isRunning() and time.time() < konec:

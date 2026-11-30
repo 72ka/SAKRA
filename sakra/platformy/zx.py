@@ -106,6 +106,7 @@ class ZXSpectrum(Platforma):
     id = "zx-rom"
     pocitac = "ZX Spectrum"
     varianta = ""
+    pasmo = (200, 10000)       # doporučená ekvalizace (ořez pod, nad v Hz): úvodní tón 807 Hz, bity 1–2 kHz
     barva = "#E8574A"
     pripona = "tzx"
     poradi = 20
@@ -159,6 +160,26 @@ class ZXSpectrum(Platforma):
 
     def snimky(self, s: Soubor) -> dict:
         return snimky_programu(s)
+
+    def cisty_signal(self, s: Soubor):
+        return cisty_programu(s)
+
+
+def cisty_programu(s: Soubor):
+    """Čistý signál celého programu: bloky ROM se standardním časováním, turbo bloky s naměřeným
+    (úvodní tón, synchronizace, bity), za každým blokem 1 s ticha (jako TZX)."""
+    from ..jadro.cisty import Signal, pwm_blok, uvod
+    cas = list(s.info.get("casovani") or []) + [None] * len(s.bloky)
+    sig = Signal()
+    for b, c in zip(s.bloky, cas):
+        if c is None:
+            pocet = 8063 if b.data[:1] and b.data[0] < 128 else 3223
+            pwm_blok(sig, b.data, PILOT, pocet, [667 * US, 735 * US], BIT0, BIT1)
+        else:
+            sync = c.get("sync") or [c.get("nula", BIT0)] * 2
+            pwm_blok(sig, b.data, c.get("pilot", PILOT), c.get("pilot_pocet", 3223), sync,
+                     c.get("nula", BIT0), c.get("jedna", BIT1))
+    return uvod(sig)
 
 
 def snimky_programu(s: Soubor, sekund_po: float = 4.0) -> dict:
@@ -299,20 +320,20 @@ def zapis_program(s: Soubor, cil: Path) -> list[Path]:
         tzx.zapis_tap(out[-1], [b.data for b in s.bloky])
     obrazovky = [d for d in _obrazovky(s)]
     for i, d in enumerate(obrazovky):
-        out.append(pripona(cil, " (nahrávací obrazovka).png" if len(obrazovky) == 1
-                           else f" (nahrávací obrazovka {i + 1}).png"))
+        out.append(pripona(cil, "_loading.png" if len(obrazovky) == 1 else f"_loading_{i + 1}.png"))
         png.zapis(out[-1], obrazovka_zx(d))
     return out
 
 
 def zapis_snimky(s: Soubor, cil: Path) -> list[Path]:
-    """PNG z emulátoru: obrazovka po spuštění a nahrávací obrazovka (není-li už z bloku SCREEN$)."""
+    """PNG z emulátoru: obrazovka po spuštění (<jméno>.png) a nahrávací obrazovka (<jméno>_loading.png,
+    není-li už z bloku SCREEN$)."""
     r = snimky_programu(s)
     out = []
     if r.get("nahravaci") and not _obrazovky(s):
-        out.append(pripona(cil, " (nahrávací obrazovka).png"))
+        out.append(pripona(cil, "_loading.png"))
         png.zapis(out[-1], obrazovka_zx(r["nahravaci"]))
-    out.append(pripona(cil, " (po spuštění).png"))
+    out.append(pripona(cil, ".png"))
     png.zapis(out[-1], obrazovka_zx(r["po_spusteni"]))
     return out
 

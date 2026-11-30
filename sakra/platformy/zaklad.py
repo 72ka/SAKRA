@@ -38,6 +38,7 @@ class Platforma:
     barva = "#8A93A3"     # barva na časové ose
     pripona = ""          # hlavní archivní formát
     poradi = 50           # pořadí zkoušení (menší dřív)
+    pasmo = (20, 16000)   # doporučené pásmo pro ekvalizaci kazety: ořez pod a nad (Hz)
 
     @property
     def nazev(self) -> str:
@@ -56,6 +57,20 @@ class Platforma:
     def zapis(self, soubor: Soubor, cil: Path) -> list[Path]:
         """Zapíše výstupní soubory; `cil` je cesta bez přípony. Vrací vytvořené soubory."""
         return []
+
+    def cisty_signal(self, s: Soubor):
+        """Čistý signál programu (jmenovité časování, z přečtených dat) jako `jadro.cisty.Signal`;
+        None = platforma ho neumí. Výchozí: z `runy()` (délky pulzů ve vzorcích při `RATE`)."""
+        if hasattr(self, "runy"):
+            from ..jadro.cisty import z_run
+            runy, uroven = self.runy(s)  # type: ignore[attr-defined]
+            return z_run(runy, uroven, self.RATE)  # type: ignore[attr-defined]
+        return None
+
+    def jen_wav(self, s: Soubor) -> bool:
+        """Platforma nemá formát pro emulátor (výstupem jsou jen surová data) – do balíčku se proto
+        čistý WAV přikládá vždy."""
+        return False
 
     def turbo(self, soubor: Soubor) -> str:
         return "Není v Turbo"

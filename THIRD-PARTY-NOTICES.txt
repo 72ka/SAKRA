@@ -16,6 +16,7 @@ soundfile          BSD-3-Clause (uses libsndfile, LGPL-2.1)       https://github
 cffi               MIT-0                                          https://cffi.readthedocs.io
 sounddevice        MIT (recording from the audio input)           https://python-sounddevice.readthedocs.io
 PortAudio          MIT (bundled with sounddevice on Win/macOS)    https://www.portaudio.com
+pyserial           BSD-3-Clause (tape deck remote control)        https://github.com/pyserial/pyserial
 pycparser          BSD-3-Clause                                   https://github.com/eliben/pycparser
 OpenCV (optional)  Apache-2.0 (camera snapshots; the wheel bundles https://opencv.org
                    FFmpeg under LGPL-2.1)

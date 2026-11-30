@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QMenu, QToolTip, QWidget
 
 from ..jadro.analyza import VysledekStrany
 from ..jadro import audio
-from ..jadro.model import DRUHY_ZVUKU, cas_text
+from ..jadro.model import DRUHY_ZVUKU, SMAZANO, cas_text
 from ..jadro.slabe import slaba_mista_strany
 from ..platformy import podle_id
 from ..i18n import tr
@@ -23,7 +23,8 @@ BARVA_AUDIO = QColor("#A8B8D8")
 BARVA_SLABE = QColor("#F08A24")       # slabé čtení (pokles úrovně)
 BARVA_VYPADEK = QColor("#E03A3A")     # výpadek
 PRUH_SLABYCH = (42, 46)               # y pruhu slabých míst nad vlnou
-BARVY_RUCNI = {"šum": QColor("#9AA0A8"), "hudba": QColor("#9B6BC9"), "řeč": QColor("#3A9E9A")}
+BARVY_RUCNI = {"šum": QColor("#9AA0A8"), "hudba": QColor("#9B6BC9"), "řeč": QColor("#3A9E9A"),
+               "tón": QColor("#C9A227")}
 
 
 class CasovaOsa(QWidget):
@@ -363,6 +364,8 @@ class CasovaOsa(QWidget):
             for druh in DRUHY_ZVUKU:
                 m.addAction(tr("Označit jako: {0}").format(tr(druh)),
                             lambda d=druh, od=od, do=do: self.oznaceni.emit(od, do, d))
+            m.addSeparator()
+            m.addAction(tr("Smazat úsek"), lambda od=od, do=do: self.oznaceni.emit(od, do, SMAZANO))
         else:
             a = m.addAction(tr("Úsek vyberte Shift + tažením (nebo klikněte na program)"))
             a.setEnabled(False)
