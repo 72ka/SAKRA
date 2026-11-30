@@ -183,8 +183,9 @@ kapitola("Nahrávání z magnetofonu a ladění hlavy", """
 s názvem <b>&lt;inventární číslo&gt; (&lt;strana&gt;).wav</b> a pak se s ní pracuje jako s každou jinou.</p>
 <h2>Postup</h2>
 <ol>
-<li>Zvolte vstup, vzorkování (44,1 / 48 / 96 kHz), bitovou hloubku (16 / 24 bitů) a stereo nebo mono.
-Vyplňte inventární číslo, stranu a složku. Volby si SAKRA pamatuje.</li>
+<li>Zvolte vstup, vzorkování (44,1 / 48 / 96 kHz), bitovou hloubku (16 / 24 bitů nebo 32 bitů float)
+a stereo nebo mono. Po otevření dialogu je vždy nastaveno 32 bitů float, 48 kHz, stereo.
+Vyplňte inventární číslo, stranu a složku; složku si SAKRA pamatuje.</li>
 <li>Pusťte kazetu a stiskněte <b>Sledovat úroveň</b> – nic se neukládá, jen se ukazuje úroveň a ladění hlavy.
 Hlasitost nastavte tak, aby špičky sahaly do žluté, nikdy do červené (přebuzení).</li>
 <li>Seřiďte hlavu (viz níže).</li>

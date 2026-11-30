@@ -741,6 +741,7 @@ TEXTY: dict[str, str] = {
     'mono': 'mono',
     'stereo': 'stereo',
     '{0} bitů': '{0} bits',
+    "32 bitů float": "32-bit float",
     '● Nahrávat': '● Record',
     '● Nahrávám {0} – {1}': '● Recording {0} – {1}',
     '■ Zastavit': '■ Stop',

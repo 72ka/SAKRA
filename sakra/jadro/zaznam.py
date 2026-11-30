@@ -20,7 +20,8 @@ PLNA = 2 ** 31            # vzorky int32
 PREBUZENI = 0.999         # špička nad tímto podílem = přebuzeno (ořez)
 VZORKOVANI = (44100, 48000, 96000)
 POSLEDNI_S = 0.5          # kolik posledního zvuku držet pro ladění hlavy
-BITU = {16: "PCM_16", 24: "PCM_24"}
+BITU = {16: "PCM_16", 24: "PCM_24", 32: "FLOAT"}     # 32 = 32bit float (vnitřně int32, zapíše se ±1)
+VYCHOZI = {"rate": 48000, "bitu": 32, "kanaly": 2}   # formát po otevření dialogu nahrávání
 PRIKAZY = {               # surový zvuk s16le na stdout
     "parecord": lambda r, c: ["parecord", "--raw", "--format=s16le", f"--rate={r}", f"--channels={c}"],
     "arecord": lambda r, c: ["arecord", "-q", "-t", "raw", "-f", "S16_LE", "-r", str(r), "-c", str(c)],
@@ -146,7 +147,8 @@ class Nahravac:
                 d = self._fronta.get()
                 if d is None:
                     break
-                f.write(d)
+                # soundfile int32 do FLOAT neškáluje (zapsal by ±2³¹) – float se převede na rozsah ±1
+                f.write(d.astype(np.float32) / PLNA if self.bitu == 32 else d)
                 self.snimku += len(d)
         except Exception as e:  # noqa: BLE001 – plný disk apod.: nahrávání skončí s chybou
             self.chyba = str(e)

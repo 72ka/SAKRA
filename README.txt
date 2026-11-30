@@ -163,7 +163,7 @@ Ovládání (Pracovní stůl)
   přepnutím strany nebo zavřením okna nutné uložit, nebo zahodit (dotaz; Zrušit = zůstat v úpravě).
 - Nahrát z magnetofonu (Soubor → Nahrát z magnetofonu…, Ctrl+R, nebo v Průvodci v kroku Nahrávka):
   strana kazety ze zvukového vstupu rovnou do WAV „<inventární číslo> (<strana>).wav“ (44,1/48/96 kHz,
-  16/24 bitů, stereo/mono). Nejdřív „Sledovat úroveň“ (špičky do žluté; červená = přebuzeno, nahrát
+  16/24 bitů nebo 32 bitů float, stereo/mono; po otevření vždy 32 bitů float, 48 kHz, stereo). Nejdřív „Sledovat úroveň“ (špičky do žluté; červená = přebuzeno, nahrát
   znovu), pak Nahrávat a pustit magnetofon. Po zastavení lze nahrát další stranu; „Otevřít v SAKRA“
   nahrávky zpracuje jako obvykle. Ladění hlavy (azimut) při sledování i nahrávání: histogram délek
   pulzů (oranžová hlavní špička; čím užší, tím lépe), rozptyl ±% s nejlepší dosaženou hodnotou a u sterea

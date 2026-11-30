@@ -68,6 +68,38 @@ class Nahravani(unittest.TestCase):
         self.assertEqual((info.samplerate, info.channels, info.subtype), (RATE, 2, "PCM_24"))
         self.assertGreaterEqual(info.frames, len(x))
 
+    def test_zapis_float32(self):
+        x = program()
+        cesta = Path(tempfile.mkdtemp()) / "HH00094 (1).wav"
+        n = zaznam.Nahravac(zaznam.Vstup("test", "test"), RATE, 2, 32, zdroj=magnetofon(x))
+        n.start(cesta)
+        cekej(lambda: n.delka >= len(x) / RATE)
+        n.stop()
+        info = sf.info(str(cesta))
+        self.assertEqual((info.samplerate, info.channels, info.subtype), (RATE, 2, "FLOAT"))
+        y, _ = sf.read(str(cesta), dtype="float32")
+        self.assertGreater(np.abs(y).max(), 0.4)                   # rozsah ±1 jako u PCM, ne int32 čísla
+        self.assertLessEqual(np.abs(y).max(), 1.0)
+
+    def test_vychozi_format_dialogu(self):
+        """Po otevření dialogu je vždy 32bit float, 48 kHz, stereo (i když se minule nahrávalo jinak)."""
+        try:
+            from PySide6.QtWidgets import QApplication
+            from sakra.gui.nahravani import DialogNahravani
+        except ImportError:
+            self.skipTest("PySide6 není k dispozici")
+        app = QApplication.instance() or QApplication([])  # noqa: F841
+        for _ in range(2):
+            d = DialogNahravani("HH00093", tempfile.mkdtemp(), zdroj=magnetofon(program()))
+            self.assertEqual((d.bitu.currentData(), d.vzorkovani.currentData(), d.kanaly.currentData()),
+                             (32, 48000, 2))
+            self.assertEqual(d.bitu.currentText(), "32 bitů float")
+            d.bitu.setCurrentIndex(d.bitu.findData(16))
+            d.vzorkovani.setCurrentIndex(d.vzorkovani.findData(44100))
+            d.kanaly.setCurrentIndex(d.kanaly.findData(1))
+            d._uloz_volby()
+            d.reject()
+
     def test_prebuzeni_a_sledovani_bez_souboru(self):
         x = np.sign(np.sin(np.arange(RATE) / 10.0)).astype(np.float32)      # plná úroveň = přebuzeno
         n = zaznam.Nahravac(zaznam.Vstup("test", "test"), RATE, 1, 16, zdroj=magnetofon(x))

@@ -165,15 +165,16 @@ class DialogNahravani(QDialog):
         self.vzorkovani = QComboBox()
         for r in zaznam.VZORKOVANI:
             self.vzorkovani.addItem(f"{r} Hz", r)
-        self.vzorkovani.setCurrentIndex(max(0, self.vzorkovani.findData(int(self.nastaveni.value("nahravani/rate", 48000)))))
+        # formát se po otevření nastaví vždy na výchozí (32bit float, 48 kHz, stereo), nepamatuje se
+        self.vzorkovani.setCurrentIndex(max(0, self.vzorkovani.findData(zaznam.VYCHOZI["rate"])))
         self.bitu = QComboBox()
         for b in zaznam.BITU:
-            self.bitu.addItem(tr("{0} bitů").format(b), b)
-        self.bitu.setCurrentIndex(max(0, self.bitu.findData(int(self.nastaveni.value("nahravani/bitu", 16)))))
+            self.bitu.addItem(tr("32 bitů float") if zaznam.BITU[b] == "FLOAT" else tr("{0} bitů").format(b), b)
+        self.bitu.setCurrentIndex(max(0, self.bitu.findData(zaznam.VYCHOZI["bitu"])))
         self.kanaly = QComboBox()
         self.kanaly.addItem(tr("stereo"), 2)
         self.kanaly.addItem(tr("mono"), 1)
-        self.kanaly.setCurrentIndex(max(0, self.kanaly.findData(int(self.nastaveni.value("nahravani/kanaly", 2)))))
+        self.kanaly.setCurrentIndex(max(0, self.kanaly.findData(zaznam.VYCHOZI["kanaly"])))
         r = QHBoxLayout()
         for w in (self.vzorkovani, self.bitu, self.kanaly):
             r.addWidget(w)
@@ -507,9 +508,6 @@ class DialogNahravani(QDialog):
             self.otevrit.setEnabled(False)
 
     def _uloz_volby(self):
-        self.nastaveni.setValue("nahravani/rate", self.vzorkovani.currentData())
-        self.nastaveni.setValue("nahravani/bitu", self.bitu.currentData())
-        self.nastaveni.setValue("nahravani/kanaly", self.kanaly.currentData())
         nastaveni.zapamatuj_slozku("nahravani/slozka", self.slozka.text())
 
     def _tik(self):
