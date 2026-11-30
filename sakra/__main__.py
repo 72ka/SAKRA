@@ -52,7 +52,20 @@ def _analyzuj(arg) -> int:
     return 0
 
 
+def _vystup_utf8() -> None:
+    """Výstup, který neumí češtinu (Windows: roura nebo soubor v cp1252, CI), přepne na UTF-8 – jinak
+    by výpis verze, nápovědy nebo obsahu kazety skončil výjimkou UnicodeEncodeError."""
+    for s in (sys.stdout, sys.stderr):
+        if s is None or not hasattr(s, "reconfigure"):      # okenní aplikace bez konzole
+            continue
+        try:
+            "řů–".encode(s.encoding or "ascii")
+        except (UnicodeEncodeError, LookupError):
+            s.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv=None) -> int:
+    _vystup_utf8()
     from . import AKRONYM, AUTORSTVI, KONTAKT, LICENCE, URCENI, __version__
     ap = argparse.ArgumentParser(prog="sakra", description=f"SAKRA – {AKRONYM}. Digitalizace a archivace audiokazet.",
                                  epilog=f"{AUTORSTVI}. {URCENI}.")
