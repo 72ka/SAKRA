@@ -181,8 +181,10 @@ class SimulovanyMagnetofon:
                 v = {"PLAY": V_PLAY, "FF": self.v_rychle, "REW": -self.v_rychle}.get(self.rezim, 0.0)
                 if v:
                     self.s = min(self.L, max(0.0, self.s + v * dt))
-                    if self.s in (0.0, self.L):
-                        self.rezim = "STOP"           # konec pásky: mechanika zastaví
+                    # konec pásky ve směru pohybu: mechanika zastaví (PLAY ze začátku pásky ne – na Windows
+                    # bývá dt = 0, protože hodiny mají rozlišení ~16 ms, a páska by „skončila“ hned)
+                    if (v > 0 and self.s >= self.L) or (v < 0 and self.s <= 0.0):
+                        self.rezim = "STOP"
                 n = self._pulzy_abs() - self.nula
                 if self._minule != (self.rezim, n):
                     zmena_rezimu = self._minule is None or self._minule[0] != self.rezim

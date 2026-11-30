@@ -141,6 +141,7 @@ class Dialog(unittest.TestCase):
         with mock.patch("sakra.gui.nahravani.QMessageBox.warning", lambda *a: varovani.append(a[2])):
             d = DialogNahravani("HH00097", str(tmp), zdroj=zvuk(program()), porty=[], otevri_mgf=otevri,
                                 volby_automatu={"ticho_s": 1.0, "dobeh_s": 0.1})
+            d.slozka.setText(str(tmp))          # složka zapamatovaná z dřívějšího testu by vyhrála
             d.skupina_mgf.setChecked(True)
             d.port.setCurrentIndex(d.port.findData(m.SIMULATOR))
             d.pripojit.setChecked(True)
