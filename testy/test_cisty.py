@@ -18,6 +18,7 @@ from testy.signal import pulzy_tesla, pulzy_vili, signal_z_pulzu, soubor_tesla, 
 from testy import test_platformy as tp
 from testy.test_potas import potas
 from testy.test_sms import kcs
+from testy.test_sord import program as sord_program, pulzy as sord_pulzy
 from testy.test_zx import blok as zx_blok
 
 xor = tp.PWM._xor
@@ -58,6 +59,7 @@ def _pripady():
         ("vili", pulzy_vili(zaznam_vili(b"HRA", data)), "ondra-vili"),
         ("potas", potas(b"PROG\x00" + data[:400]), "potas"),
         ("sms", kcs(bytes([0xEB, 0x11, 0x76, 0x83]) + data[:200]), "sms-vuvt"),
+        ("sord m5", sord_pulzy(sord_program(data[:600])), "sord-m5"),
     ]
 
 

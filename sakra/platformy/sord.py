@@ -185,6 +185,23 @@ class SordM5(Platforma):
         s.info.update({"delka_dat": len(data), "bloku": len(s.bloky), "texty": texty(data)})
         s._data = data  # type: ignore[attr-defined]
 
+    def cisty_signal(self, s: Soubor):
+        """Čistý signál: nosná 3150 Hz (před hlavičkou 15 000 půlvln, před dalším blokem 940), bajty
+        start 0 + 8 bitů od LSB + stop 1, bit = jedna perioda (1 = 3150 Hz, 0 = 1575 Hz), za blokem
+        4 bity 1. Časování podle naměřeného STDLY (Monitor Handling Manual 6-5), jinak jmenovité."""
+        from ..jadro.cisty import Signal, uart_bity, uvod
+        cas = s.info.get("casovani")
+        stdly = cas.get("stdly") if isinstance(cas, dict) else None
+        t1 = 1e6 / 3150 if stdly is None else STDLY_D1_US + stdly * STDLY_KROK_US
+        t0 = 1e6 / 1575 if stdly is None else 49.71 + 2 * stdly * STDLY_KROK_US
+        sig = Signal()
+        for b in s.bloky:
+            d = [t1 / 2] * (15000 if b.typ == "H" else 940)
+            for bit in uart_bity(b.data, 1) + [1] * 4:
+                d += [(t1 if bit else t0) / 2] * 2
+            sig.pulzy(d)
+        return uvod(sig)
+
     def zapis(self, s: Soubor, cil: Path) -> list[Path]:
         self.dokonci(s)
         out = [pripona(cil, ".cas")]
