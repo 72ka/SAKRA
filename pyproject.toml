@@ -9,9 +9,9 @@ license = { text = "PolyForm-Noncommercial-1.0.0" }
 requires-python = ">=3.11"
 optional-dependencies = { kamera = ["opencv-python-headless>=4.8"] }   # snímek z USB kamery (velký, ~40 MB)
 dependencies = [
-    # PySide6 6.12.0 na Pythonu 3.11 při každém kreslení ubírá referenci na None -> pád aplikace
-    "PySide6-Essentials>=6.6,<6.12; python_version < '3.12'",
-    "PySide6-Essentials>=6.6; python_version >= '3.12'",
+    # PySide6 6.12.0: na Pythonu 3.11 při každém kreslení ubírá referenci na None (pád aplikace), na Linuxu
+    # poškozuje haldu i s Pythonem 3.12 (abort při ukončení: malloc_consolidate) -> zatím jen 6.11 a starší
+    "PySide6-Essentials>=6.6,<6.12",
     "numpy>=1.26",
     "soundfile>=0.12",
     "sounddevice>=0.4",     # nahrávání ze zvukového vstupu (PortAudio; na Linuxu i bez něj přes parecord/arecord)
