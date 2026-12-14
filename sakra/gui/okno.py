@@ -299,9 +299,18 @@ class HlavniOkno(QMainWindow):
         self.strom.customContextMenuRequested.connect(
             lambda pos: self.nabidka_stromu(self.strom.itemAt(pos)).exec(self.strom.viewport().mapToGlobal(pos)))
         self.nadpis_obsahu = nadpis_sekce(tr("OBSAH KAZETY"))
-        self.platformy = QLabel()
-        self.platformy.setTextFormat(Qt.TextFormat.RichText)
-        self.platformy.setContentsMargins(10, 0, 10, 8)
+        self.platformy = QTreeWidget()
+        self.platformy.setColumnCount(2)
+        self.platformy.setHeaderHidden(True)
+        self.platformy.setRootIsDecorated(False)
+        self.platformy.setIndentation(0)
+        self.platformy.setUniformRowHeights(True)
+        self.platformy.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
+        self.platformy.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.platformy.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        self.platformy.setStyleSheet("QTreeWidget { border: 0; background: transparent; }")
+        self.platformy.setToolTip(tr("Zaškrtnuté platformy se zobrazují v obsahu kazety a pásky. Filtr nemění analýzu ani export."))
+        self.platformy.itemChanged.connect(self._zmena_filtru_platformy)
         levy = QWidget()
         ll = QVBoxLayout(levy)
         ll.setContentsMargins(0, 6, 0, 0)
@@ -447,6 +456,7 @@ class HlavniOkno(QMainWindow):
         self._vybrany = None
         self.akce_uprava.setEnabled(False)
         self.kazeta = k
+        self._vybrany = None
         self.model.nastav(k)
         self.karta.nastav(k)
         self.detail.nastav(None)
@@ -521,7 +531,10 @@ class HlavniOkno(QMainWindow):
         self.analyzuj(nahravky)
 
     def _zmena(self):
-        self._obnov_strom()
+        if self.model.skryte_platformy:
+            self._obnov_viditelny_obsah()
+        else:
+            self._obnov_strom()
         self.obnov_oblasti()
 
     def obnov_oblasti(self):
@@ -764,46 +777,82 @@ class HlavniOkno(QMainWindow):
             self.osa._nastav_rozsah(t - sirka / 2, t + sirka / 2)
 
     def _obnov_platformy(self):
-        pocty: dict[str, list] = {}
-        nerozp = 0
+        pocty: dict[str, list[int]] = {}
         for s in self.kazeta.strany:
             for z in s.zaznamy:
-                if z.soubor is None:
-                    nerozp += z.nerozpoznano and z.typ != "Audio"
-                    continue
-                pl = podle_id(z.soubor.platforma)
-                if pl is None:
-                    continue
-                d = pocty.setdefault(pl.pocitac, [pl.barva, 0, 0])
-                d[1] += 1
-                d[2] += z.soubor.stav in ("ok", "opraveno", "neověřeno")
-        radky = [
-            tr("<tr><td>{0} {1}</td><td align=right style='color:#8A93A3'>{2} · {3} v pořádku</td></tr>")
-            .format(ikony.html(n, 16), html.escape(n), c, ok)
-            for n, (_, c, ok) in sorted(pocty.items(), key=lambda x: -x[1][1])
-        ]
-        if nerozp:
-            radky.append(tr("<tr><td>{0} Nerozpoznáno</td><td align=right style='color:#8A93A3'>{1}</td></tr>")
-                         .format(ikony.html(ikony.NEROZPOZNANO, 16), nerozp))
-        self.platformy.setText(tr("<table width='100%' cellspacing=0 cellpadding=2>") + "".join(radky) + "</table>"
-                               if radky else tr("<span style='color:#8A93A3'>–</span>"))
-        programu = sum(1 for s in self.kazeta.strany for z in s.zaznamy if z.soubor is not None)
+                d = pocty.setdefault(ikony.klic_zaznamu(z), [0, 0])
+                d[0] += 1
+                d[1] += z.stav in ("ok", "opraveno", "neověřeno")
+        with QSignalBlocker(self.platformy):
+            self.platformy.clear()
+            for klic, (celkem, ok) in sorted(pocty.items(), key=lambda x: (
+                    x[0] in (ikony.NEROZPOZNANO, ikony.ZADNA), -x[1][0], x[0])):
+                nazev = tr("Nerozpoznáno") if klic == ikony.NEROZPOZNANO else tr("Zvuk") if klic == ikony.ZADNA else klic
+                pocet_text = tr("{0} · {1} v pořádku").format(celkem, ok) if ok or klic not in (
+                    ikony.NEROZPOZNANO, ikony.ZADNA) else str(celkem)
+                it = QTreeWidgetItem([nazev, pocet_text])
+                it.setData(0, Qt.ItemDataRole.UserRole, klic)
+                it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+                it.setCheckState(0, Qt.CheckState.Unchecked if klic in self.model.skryte_platformy else Qt.CheckState.Checked)
+                it.setIcon(0, ikony.ikona(klic))
+                it.setTextAlignment(1, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                it.setForeground(1, QColor("#8A93A3"))
+                self.platformy.addTopLevelItem(it)
+        self.platformy.setFixedHeight(min(max(1, len(pocty)), 6) * 24 + 6)
+
+    def _zmena_filtru_platformy(self, it, sloupec):
+        if sloupec != 0:
+            return
+        skryte = set(self.model.skryte_platformy)
+        klic = it.data(0, Qt.ItemDataRole.UserRole)
+        if it.checkState(0) == Qt.CheckState.Checked:
+            skryte.discard(klic)
+        else:
+            skryte.add(klic)
+        self._obnov_viditelny_obsah(skryte, obnov_platformy=False)
+
+    def _obnov_viditelny_obsah(self, skryte=None, obnov_platformy=True):
+        vybrany = self._vybrany
+        skryte = self.model.skryte_platformy if skryte is None else skryte
+        if vybrany and ikony.klic_zaznamu(vybrany[0]) in skryte and self.akce_uprava.isChecked():
+            self.akce_uprava.setChecked(False)
+        self.model.nastav_filtr(skryte)
+        self._obnov_strom(obnov_platformy)
+        r = self.model.radek_zaznamu(vybrany[0]) if vybrany else -1
+        if r >= 0:
+            with QSignalBlocker(self.tabulka.selectionModel()):
+                self.tabulka.selectRow(r)
+        else:
+            self._vybrany = None
+            self._kotva_pulzu = None
+            self.detail.nastav(None)
+            self.akce_uprava.setEnabled(False)
+            self.osa.vyber = None
+            self.osa.update()
+
+    def _obnov_nadpis_obsahu(self):
+        programu = sum(1 for _, z in self.model.radky if z.soubor is not None)
         self.nadpis_obsahu.setText(
             tr("OBSAH KAZETY   <span style='font-weight:normal'>{0}</span>").format(
                 pocet(programu, "soubor", "soubory", "souborů"))
         )
 
-    def _obnov_strom(self):
-        self._obnov_platformy()
+    def _obnov_strom(self, obnov_platformy=True):
+        if obnov_platformy:
+            self._obnov_platformy()
+        self._obnov_nadpis_obsahu()
         self.strom.clear()
         for s in self.kazeta.strany:
-            it = QTreeWidgetItem([tr("Strana {0}").format(s.cislo), pocet(len(s.zaznamy), "položka", "položky", "položek")])
+            zaznamy = [z for z in s.zaznamy if self.model.viditelny(z)]
+            if not zaznamy:
+                continue
+            it = QTreeWidgetItem([tr("Strana {0}").format(s.cislo), pocet(len(zaznamy), "položka", "položky", "položek")])
             it.setData(0, Qt.ItemDataRole.UserRole, ("strana", s.cislo))
             f = it.font(0)
             f.setBold(True)
             it.setFont(0, f)
             self.strom.addTopLevelItem(it)
-            for z in s.zaznamy:
+            for z in zaznamy:
                 text, barva = STAVY.get(z.stav, (z.stav, "#8A93A3"))
                 pod = QTreeWidgetItem([f"{cas_text(z.cas_od)}  {tr_data(z.nazev)}", text])
                 pod.setForeground(1, QColor(barva))
@@ -826,6 +875,8 @@ class HlavniOkno(QMainWindow):
 
     # ------------------------------------------------------------ výběr
     def _vyber_zaznam(self, z: Zaznam, z_tabulky: bool = False, blok=None):
+        if not self.model.viditelny(z):
+            return
         self.detail.nastav(z, blok)
         self._vybrany = (z, blok)
         # pulzy: místo chyby (kde se čtení zastavilo), jinak začátek vybraného bloku / programu
